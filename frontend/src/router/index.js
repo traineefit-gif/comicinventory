@@ -1,0 +1,19 @@
+import { createRouter, createWebHashHistory } from 'vue-router'
+
+export const routes = [
+  { path: '/', component: () => import('@/views/Dashboard.vue') },
+  { path: '/books', component: () => import('@/views/Collection.vue'), props: { kind: 'books' } },
+  { path: '/cards', component: () => import('@/views/Collection.vue'), props: { kind: 'cards' } },
+  { path: '/books/receive', component: () => import('@/views/Receive.vue') },
+  { path: '/books/issue', component: () => import('@/views/Issue.vue') },
+  { path: '/cards/receive', component: () => import('@/views/CardReceive.vue') },
+  { path: '/cards/issue', component: () => import('@/views/CardIssue.vue') },
+  { path: '/series', component: () => import('@/views/Sets.vue') },
+  { path: '/locations', component: () => import('@/views/Locations.vue') },
+  { path: '/movements', component: () => import('@/views/Movements.vue') },
+  { path: '/reports', component: () => import('@/views/Reports.vue') },
+  { path: '/:pathMatch(.*)*', redirect: '/' },
+]
+
+// hash history keeps the same URLs as before (#/books, #/series ...)
+export const router = createRouter({ history: createWebHashHistory(), routes, scrollBehavior: () => ({ top: 0 }) })

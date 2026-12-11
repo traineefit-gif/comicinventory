@@ -1,0 +1,33 @@
+import { computed, ref, watch } from 'vue'
+import { search } from '@/stores/search.js'
+import { useLoader } from '@/composables/useLoader.js'
+
+// Shared state of the paginated list pages (books, cards, sets, locations):
+// sort / status tab / page / grid-or-list view, reloading when any of them or the search box changes.
+export function useListPage({ fetcher, limit, sort: defaultSort, viewKey }) {
+  const sort = ref(defaultSort)
+  const status = ref('all')
+  const page = ref(1)
+  const zone = ref('all')
+  const view = ref(localStorage.getItem(viewKey) || 'grid')
+
+  const loader = useLoader((signal) => fetcher({ search: search.value, sort: sort.value, page: page.value, limit, status: status.value, zone: zone.value }, signal))
+  const items = computed(() => loader.data.value?.items ?? [])
+  const total = computed(() => loader.data.value?.total ?? 0)
+  const counts = ref(null)
+  const pages = computed(() => Math.max(1, Math.ceil(total.value / limit)))
+
+  watch(loader.data, (d) => { if (d?.counts) counts.value = d.counts })
+  watch(view, (v) => localStorage.setItem(viewKey, v))
+  watch(search, () => { page.value = 1; loader.load(250) })
+
+  loader.load()
+  return {
+    sort, status, zone, page, view, counts, items, total, pages, loader, state: loader.status,
+    reload: () => loader.load(),
+    setSort(v) { sort.value = v; page.value = 1; loader.load() },
+    setZone(v) { zone.value = v; page.value = 1; loader.load() },
+    setStatus(v) { status.value = v; page.value = 1; loader.load() },
+    setPage(p) { page.value = p; loader.load() },
+  }
+}

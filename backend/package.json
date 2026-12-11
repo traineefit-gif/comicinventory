@@ -1,0 +1,18 @@
+{
+  "name": "comic-inventory-api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20.6" },
+  "scripts": {
+    "dev": "node --watch --env-file-if-exists=.env src/server.js",
+    "start": "node --env-file-if-exists=.env src/server.js",
+    "db:migrate": "node --env-file-if-exists=.env scripts/db.js migrate",
+    "db:seed": "node --env-file-if-exists=.env scripts/db.js seed",
+    "db:reset": "node --env-file-if-exists=.env scripts/db.js reset"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "pg": "^8.13.0"
+  }
+}

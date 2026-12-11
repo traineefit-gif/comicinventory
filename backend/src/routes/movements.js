@@ -1,0 +1,78 @@
+import { Router } from 'express'
+import { query } from '../db.js'
+import { likeOf, paging } from '../lib/http.js'
+
+export const router = Router()
+
+// One row per movement with a display name and category resolved from whatever it points at
+const MOVES = `
+  SELECT m.id, m.occurred_at AS at, m.activity, m.quantity, coalesce(m.note, '') AS note, coalesce(m.operator, '') AS operator,
+    CASE WHEN m.card_id IS NOT NULL THEN 'cards'
+         WHEN m.book_id IS NOT NULL OR m.book_set_listing_id IS NOT NULL THEN 'books'
+         WHEN tl.zone = 'การ์ดเกม' THEN 'cards' ELSE 'books' END AS item_kind,
+    coalesce(nullif(b.title_jp, ''), nullif(bs.title_jp, '')) AS title_jp,
+    coalesce(nullif(b.title_en, ''), nullif(bs.title_en, '')) AS title_en,
+    coalesce(nullif(b.title_th, ''), nullif(bs.title_th, '')) AS title_th,
+    b.volume_label,
+    CASE WHEN b.id IS NOT NULL THEN coalesce(nullif(b.title_en, ''), nullif(b.title_th, ''), nullif(b.title_jp, ''), '')
+              || CASE WHEN b.volume_label IS NOT NULL THEN ' เล่ม ' || b.volume_label ELSE '' END
+         WHEN c.id IS NOT NULL THEN c.title
+         WHEN li.id IS NOT NULL THEN coalesce(li.title, '')
+         ELSE 'จัดเข้าชั้น ' || coalesce(tl.code, '') END AS name,
+    CASE WHEN b.id IS NOT NULL THEN coalesce(b.categories[1], 'ทั่วไป')
+         WHEN c.id IS NOT NULL THEN coalesce(c.categories[1], 'ทั่วไป')
+         WHEN li.id IS NOT NULL THEN 'เซ็ตหนังสือ'
+         ELSE coalesce(tl.zone, 'ทั่วไป') END AS category
+  FROM stock_movements m
+  LEFT JOIN books b ON b.id = m.book_id
+  LEFT JOIN book_sets bs ON bs.id = b.book_set_id
+  LEFT JOIN cards c ON c.id = m.card_id
+  LEFT JOIN book_set_listings li ON li.id = m.book_set_listing_id
+  LEFT JOIN locations tl ON tl.id = m.to_location_id`
+
+const pct = (cur, prev) => (prev > 0 ? Math.round(((cur - prev) / prev) * 100) : null)
+
+router.get('/summary', async (req, res) => {
+  const days = Math.min(365, Math.max(1, parseInt(req.query.days, 10) || 30))
+  const { rows } = await query(
+    `SELECT count(*) FILTER (WHERE at >= now() - $1 * interval '1 day')::int AS total,
+            count(*) FILTER (WHERE at >= now() - $1 * interval '1 day' AND activity = 'receive')::int AS received,
+            count(*) FILTER (WHERE at >= now() - $1 * interval '1 day' AND activity = 'issue')::int AS issued,
+            count(*) FILTER (WHERE at < now() - $1 * interval '1 day')::int AS p_total,
+            count(*) FILTER (WHERE at < now() - $1 * interval '1 day' AND activity = 'receive')::int AS p_received,
+            count(*) FILTER (WHERE at < now() - $1 * interval '1 day' AND activity = 'issue')::int AS p_issued
+       FROM (${MOVES}) x WHERE at >= now() - 2 * $1 * interval '1 day'`,
+    [days],
+  )
+  const r = rows[0]
+  res.json({
+    received: r.received, issued: r.issued, total: r.total,
+    received_change_pct: pct(r.received, r.p_received),
+    issued_change_pct: pct(r.issued, r.p_issued),
+    total_change_pct: pct(r.total, r.p_total),
+  })
+})
+
+router.get('/', async (req, res) => {
+  const { limit, offset } = paging(req.query, 6, 1000)
+  const where = []
+  const params = []
+  const add = (sql, v) => { params.push(v); where.push(sql.replace('?', `$${params.length}`)) }
+  const date = /^\d{4}-\d{2}-\d{2}$/
+  if (date.test(req.query.from ?? '') || date.test(req.query.to ?? '')) {
+    if (date.test(req.query.from ?? '')) add('at >= ?::date', req.query.from)
+    if (date.test(req.query.to ?? '')) add(`at < ?::date + interval '1 day'`, req.query.to)
+  } else {
+    add(`at >= now() - ? * interval '1 day'`, Math.min(365, Math.max(1, parseInt(req.query.days, 10) || 30)))
+  }
+  if (['books', 'cards'].includes(req.query.item_type)) add('item_kind = ?', req.query.item_type)
+  if (req.query.category) add('category = ?', req.query.category)
+  if (['receive', 'issue', 'set', 'shelve'].includes(req.query.activity)) add('activity = ?', req.query.activity)
+  const term = String(req.query.search ?? '').trim()
+  if (term) { params.push(likeOf(term)); where.push(`(name ILIKE $${params.length} OR title_jp ILIKE $${params.length} OR title_th ILIKE $${params.length} OR note ILIKE $${params.length} OR operator ILIKE $${params.length})`) }
+  const w = where.join(' AND ')
+  const total = (await query(`SELECT count(*)::int AS n FROM (${MOVES}) x WHERE ${w}`, params)).rows[0].n
+  const { rows } = await query(`SELECT * FROM (${MOVES}) x WHERE ${w} ORDER BY at DESC, id DESC LIMIT ${limit} OFFSET ${offset}`, params)
+  const cats = await query(`SELECT DISTINCT category FROM (${MOVES}) x ORDER BY category`)
+  res.json({ items: rows, total, categories: cats.rows.map((r) => r.category) })
+})
