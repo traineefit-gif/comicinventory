@@ -3,16 +3,25 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=20.6" },
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
+    "access-key": "node scripts/access-key.js",
+    "test": "node --test",
+    "db:audit": "node --env-file-if-exists=.env scripts/audit-db.js",
     "dev": "node --watch --env-file-if-exists=.env src/server.js",
     "start": "node --env-file-if-exists=.env src/server.js",
     "db:migrate": "node --env-file-if-exists=.env scripts/db.js migrate",
-    "db:seed": "node --env-file-if-exists=.env scripts/db.js seed",
+    "db:import-staff": "node --env-file-if-exists=.env scripts/import-staff.js",
     "db:reset": "node --env-file-if-exists=.env scripts/db.js reset"
   },
   "dependencies": {
     "express": "^5.1.0",
-    "pg": "^8.13.0"
+    "express-rate-limit": "8.7.6",
+    "google-auth-library": "^11.4.1",
+    "helmet": "9.0.0",
+    "pg": "^8.13.0",
+    "read-excel-file": "^9.3.28"
   }
 }

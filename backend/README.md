@@ -1,43 +1,50 @@
-# ฐานข้อมูล Comic Inventory
+# PostgreSQL และการดูแลข้อมูล
 
-Migration `migrations/001_create_comic_inventory.sql` สร้าง schema `comic_inventory` บน PostgreSQL 15 ขึ้นไป รันครั้งเดียวบนฐานข้อมูล dev ที่สร้างไว้แล้วจากโฟลเดอร์รากของโปรเจกต์
+`schema.sql` เป็น baseline v1 สำหรับ PostgreSQL 15+ โดยใช้ `UNIQUE NULLS NOT DISTINCT` ตารางอยู่ใน `"DB_comic_inventory"` ตัวอักษรใหญ่เล็กมีผล
+
+| ตาราง | การใช้งาน |
+|---|---|
+| MD_book_sets, MD_books | ซีรีส์และเล่ม เชื่อมด้วย book_set_id เก็บ ISBN เป็นข้อความ ให้เป็น NULL ได้ |
+| MD_book_set_listings, MD_book_set_listing_books | รายการขายเป็นเซ็ตและตารางเชื่อมกับเล่ม มี composite FK ตรวจว่าอยู่ในเรื่องเดียวกัน |
+| MD_locations, TD_book_inventory | ชั้นและยอดรายเล่มต่อชั้น คู่ book_id กับ location_id ต้องไม่ซ้ำ แม้ยังไม่ระบุชั้น |
+| MD_cards | การ์ดมีชั้นหลักหนึ่งตำแหน่งและยอดในแถวเดียว |
+| TD_stock_receipts, TD_stock_receipt_items | ใบรับกับรายการย่อย ระบุหนังสือหรือการ์ดอย่างใดอย่างหนึ่งเท่านั้น |
+| TD_card_price_assessments | หนึ่งผลประเมินต่อรายการรับการ์ด อ้าง receipt_item_id และลบตามรายการรับ |
+| TD_price_history, TD_stock_movements | ประวัติราคาและการรับ เบิก ปรับยอด รวมถึงการอ้างอิงผู้ปฏิบัติงาน |
+
+API ใช้ SD_locations_status แสดงชั้นว่าง ส่วน SD_books_stock, SD_cards_stock และ SD_sets_stock เป็น views ใน baseline เกณฑ์ใน views เหล่านี้อาจต่างจาก API โดยเฉพาะยอด NULL และเกณฑ์ low stock ใช้ API เป็นหลักสำหรับหน้าเว็บ
+
+## ข้อมูลนำเข้า
+
+เก็บ ISBN และ SKU เป็นข้อความเพื่อรักษาศูนย์นำหน้า ยืนยัน ISBN ที่ Excel เก็บเป็นตัวเลขและตรวจซ้ำก่อนนำเข้า SKU อาจซ้ำตามช่องทางขาย ยืนยันช่วงเล่มที่ Excel แปลงเป็นวันที่ก่อนจับคู่ ห้ามรวมยอดทั้งเรื่องกับยอดรายชั้นซ้ำ ค่า NULL หมายถึงยังไม่นับและ 0 หมายถึงนับแล้วหมด สคริปต์ `find_thai_titles.mjs` ใช้บริการภายนอกและมีโหมด apply ที่เขียนฐาน ให้ทบทวน JSON ผลค้นและสำรองก่อนใช้
+
+## สิทธิ์และเครือข่าย
+
+- สร้าง LOGIN role ใหม่ด้วยระบบจัดการฐาน ใช้ NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOREPLICATION, NOBYPASSRLS ไม่เป็น owner หรือสมาชิก role ที่มีสิทธิ์สูง ให้ CONNECT เฉพาะฐานที่ต้องใช้ ตรวจสิทธิ์ที่สืบทอดจาก PUBLIC ด้วย
+- ตรวจ [runtime-grants.sql](scripts/runtime-grants.sql) ก่อนให้เจ้าของรันผ่าน `psql -X -v ON_ERROR_STOP=1 -v runtime_role=inventory_runtime -d <database> -f backend/scripts/runtime-grants.sql` ใช้การตั้งค่า libpq ที่ปลอดภัย ตรวจชื่อฐานปลายทางก่อนเสมอ ไฟล์นี้ให้สิทธิ์แบบเพิ่มและสร้าง policy `staff_login_read` ทดแทนของเดิมสำหรับ role ที่ระบุ หากมีหลาย role ให้ทบทวนผลกระทบก่อนใช้ การรันไฟล์กับ owner ไม่ลดสิทธิ์เดิม
+- หากใช้ Supabase ให้นำ CA ที่ตรวจสอบแล้วจาก [Database Settings](https://supabase.com/docs/guides/platform/ssl-enforcement) ไปไว้ใน secret mount แล้วตั้ง `DB_CA_FILE` หรือใช้ไฟล์ local `backend/supabase-ca.crt` ที่ถูก ignore ห้ามปิดการตรวจ TLS หากเปลี่ยน CA ให้ทดสอบการต่อใหม่ก่อนสลับ
+- จำกัดเครือข่ายและตรวจว่า schema ไม่ได้ถูกเปิดผ่าน Data API ให้ผู้ใช้นอกระบบ `db:audit` ใช้ BEGIN READ ONLY รายงานสิทธิ์บางส่วน จำนวนวัตถุและข้อมูลซ้ำโดยไม่แสดงแถวสินค้า ตรวจ ACL และ role membership กับผู้ดูแลอีกครั้ง
+- รัน `npm run db:audit --prefix backend -- --runtime` ด้วยค่าจริงของ process เว็บ คำสั่งนี้อ่านอย่างเดียวและส่ง exit code 1 หากพบสิทธิ์เกิน ข้อมูลซ้ำบางคีย์ constraint ที่ยังไม่ validated หรือโครงสร้างสำคัญขาด ตรวจว่ามี `issue_channel` คอลัมน์การ์ดครบ 9 รายการ ตารางประเมินและ RLS ของพนักงาน 5 ตาราง ตรวจ role membership, สิทธิ์รายคอลัมน์, policy และการเขียนด้วยบัญชี runtime บน staging เพิ่มเติม คำสั่งนี้ตรวจตัวบ่งชี้สำคัญและไม่ได้เปรียบเทียบ schema ทั้งหมด
+- Pool สูงสุด 10 connections ต่อ process รอเชื่อมต่อ 8 วินาที จำกัด statement 20 วินาที และ idle ใน transaction 30 วินาที ตรวจให้สอดคล้องกับโควตาของผู้ให้บริการ
+
+## การเปลี่ยนเวอร์ชัน
+
+1. สำรองและกู้ลงฐานแยกก่อนเสมอ ใช้ `db:migrate` สำหรับติดตั้ง v1 บนฐานใหม่หรือเทียบคอลัมน์และชื่อ constraint บนฐานเดิม การตรวจ baseline ครอบคลุมคอลัมน์และชื่อ constraint ที่ใช้เป็นรายการตรวจสอบ
+2. ใช้สคริปต์ [001](migrations/001_issue_channel.sql) เพิ่มช่องทางเบิก [002](migrations/002_card_collection.sql) เพิ่มข้อมูลการ์ดและราคาประเมิน [003](migrations/003_staff_directory.sql) สร้างตารางพนักงาน เปิด RLS และถอนสิทธิ์กลุ่ม API ตามที่ระบุ ตรวจผลกระทบต่อ role อื่นก่อนรัน ระบบใช้สคริปต์ตามลำดับทุกครั้ง ไม่มีตารางบันทึกเวอร์ชัน ให้บันทึก commit และผลตรวจควบคู่กับการปล่อยรุ่น ตั้ง lock timeout 5 วินาทีรวมถึงการรอ advisory lock
+3. เริ่มจากการเปลี่ยนแปลงที่แอปรุ่นก่อนยังใช้งานได้ จากนั้นตรวจจำนวนแถว เงื่อนไข และ regression กรณีล้มเหลวให้ rollback transaction หรือสลับกลับไปใช้แอปรุ่นก่อนและฐานกู้คืนที่ผ่านการตรวจ
+4. `db:reset` เป็นคำสั่งทำลาย schema สำหรับฐานพัฒนาที่ทิ้งได้เท่านั้น ปฏิเสธหากไม่มีการยืนยันชื่อฐาน, ไม่ใช่ IP loopback, ชื่อไม่จบด้วย _dev หรือ _test หรือ NODE_ENV ไม่ใช่ development ห้ามใช้ผ่าน tunnel หรือใน production
+
+## เซสชัน SQLite
+
+ก่อนอัปเกรด หยุด process ที่ใช้ไฟล์และสำรองไฟล์เซสชันแบบสอดคล้องกันในพื้นที่จำกัดสิทธิ์ [session-store.js](src/lib/session-store.js) เพิ่ม `issued_at` และ `last_seen` แบบ nullable ใน transaction เดียวเมื่อยังไม่มี นับอายุแถวเดิมที่ไม่มีเวลาจากการอัปเกรดครั้งแรก หากย้อนรุ่น แอปเดิมยังเขียนสองคอลัมน์เดิมได้ แต่รุ่นเดิมไม่บังคับอายุเซสชัน เพื่อป้องกันเซสชันที่ถูกเพิกถอนกลับมาใช้งาน ให้ตั้ง `SESSION_DB_PATH` ใหม่และบังคับล็อกอินใหม่เมื่อกู้ระบบ ห้ามเผยแพร่ไฟล์นี้ในเว็บหรือ Git
+
+## Backup และ recovery
+
+กำหนด RPO/RTO ตามธุรกิจ เปิด automated backup และ PITR หากผู้ให้บริการรองรับ เข้ารหัสไฟล์ แยกสิทธิ์และสถานที่เก็บจากเครื่องแอป ใช้ service profile หรือ secret ของ libpq สำหรับคำสั่งด้านล่าง ตั้งตัวแปรให้ตรงกับฐานต้นทาง ฐานว่างที่จะกู้คืน และพาธนอก repository
 
 ```powershell
-psql -d comic_inventory_dev -v ON_ERROR_STOP=1 -f backend/migrations/001_create_comic_inventory.sql
-psql -d comic_inventory_dev -c '\dt comic_inventory.*'
+pg_dump -Fc --no-owner --no-acl -d $env:SOURCE_DB -f $env:BACKUP_PATH
+pg_restore --exit-on-error --single-transaction --no-owner --no-acl -d $env:EMPTY_RESTORE_DB $env:BACKUP_PATH
 ```
 
-Migration ทำงานใน transaction และสร้างเฉพาะโครงสร้างตาราง การนำเข้าข้อมูล Excel เป็นขั้นตอนแยก
-
-## Migration 002 และข้อมูลทดสอบ
-
-`migrations/002_frontend_support.sql` เพิ่มสิ่งที่ frontend ต้องใช้: คอลัมน์ใหม่ใน `books`/`locations`/`book_set_listings`, ตาราง `cards`, `stock_receipts`, `stock_receipt_items`, `price_history`, `stock_movements` และ view สำหรับดูข้อมูล (`v_books_stock`, `v_cards_stock`, `v_sets_stock`, `v_locations_status`) ที่คำนวณสถานะ in_stock / low_stock (≤ 5) / out_of_stock และสถานะชั้น "empty" ให้
-
-`seeds/001_test_data.sql` ใส่ข้อมูลทดสอบชุดเดียวกับ `frontend/js/mock.js` (ตัวเลขสมมติ ISBN ส่วนใหญ่ไม่จริง) รันซ้ำได้ เพราะล้างตารางก่อนใส่ ห้ามรันบนฐานข้อมูลที่มีข้อมูลจริง
-
-```powershell
-psql -d comic_inventory_dev -v ON_ERROR_STOP=1 -f backend/migrations/002_frontend_support.sql
-psql -d comic_inventory_dev -v ON_ERROR_STOP=1 -f backend/seeds/001_test_data.sql
-psql -d comic_inventory_dev -c "select * from comic_inventory.v_books_stock"
-```
-
-หน้า "เซ็ต" ใช้ `book_set_listings` (ชื่อชุด, ช่วงเล่ม, จำนวนเซ็ต) ส่วนปกใน collage ดึงจาก `books.cover_url` ของเล่มใน `book_set_listing_books`
-
-## ตารางและความสัมพันธ์
-
-| ตาราง | หน้าที่และความสัมพันธ์ | ที่มาจาก Excel |
-|---|---|---|
-| `book_sets` | หนึ่งแถวต่อเรื่อง เล่มในเรื่องเดียวกันอ้างถึงรหัสเดียวกัน | `Book Set.Title(EN)` และชื่อเรื่อง JP / EN / TH จาก `stock data` |
-| `books` | หนึ่งแถวต่อ ISBN หลังตรวจรายการซ้ำ เชื่อม `book_sets` เมื่อยืนยันเรื่องได้ | `stock data` เช่น ISBN, Title, Author, Publisher, `No`, `Set.`, `Year of Pub`, `Memo` |
-| `locations` | รหัสชั้นหรือกล่องที่ยืนยันแล้ว ใช้ร่วมกันในตารางสต็อก | `Location` ใน `Stock Data作成中` และ `Random Book` |
-| `book_inventory` | ยอดปัจจุบันต่อหนังสือและตำแหน่ง เก็บ `NULL` เมื่อยอดยังไม่ทราบ และเก็บ `0` เมื่อยืนยันว่าหมด | ตรวจความหมายของ `stock data.remain` และที่มาของตำแหน่งก่อนนำเข้า |
-| `book_set_listings` | หนึ่งเรื่องมีหลายรายการลงขาย แยกตาม SKU หรือช่องทาง เก็บราคา ช่วงเล่ม และลิงก์ของแต่ละรายการ | `Book Set` เช่น `SKU`, `Volumes`, `Price Shopee`, `Price FB`, สภาพ และลิงก์ ใช้ `Raw_Data SHP` และ `Link Product` ช่วยตรวจคู่ข้อมูล |
-| `book_set_listing_books` | เชื่อมรายการลงขายกับเล่มที่อยู่ในรายการนั้น จับคู่เฉพาะเล่มในเรื่องเดียวกัน | `Book Set.Volumes` และเลขเล่มใน `stock data` หลังยืนยันการจับคู่ |
-
-## ข้อมูลที่ต้องตรวจเมื่อนำเข้า
-
-- ISBN และ SKU เก็บเป็นข้อความ แปลง ISBN ที่ Excel เก็บเป็นตัวเลขให้เป็นรหัสเต็ม และรักษาศูนย์นำหน้าของ SKU เช่น `000051` ตรวจแถว ISBN ซ้ำก่อนรวม ส่วน SKU ใช้ค้นหาได้และไม่บังคับให้ไม่ซ้ำ เพราะไฟล์เดิมมี SKU ซ้ำ
-- รวมเรื่องด้วยรหัสภายในหลังยืนยันชื่อและรายการขาย ตัวอย่าง `Noragami` เป็นเรื่องเดียวและยังเก็บรายการ SKU `000028` กับ `000901` แยกกัน ช่วงเล่มเก็บเป็นข้อความตามที่ตรวจแล้ว เซลล์ช่วงเล่มที่ Excel แปลงเป็นวันที่ต้องยืนยันก่อนเชื่อมกับเล่มจริง
-- ยืนยันก่อนว่า `remain` คือยอดปัจจุบัน เก็บช่องว่างเป็นยอดที่ยังไม่ทราบ หากมีทั้งยอดรวมกับยอดแยกชั้น ให้บันทึกตามชั้นและใช้แถวที่ยังไม่ทราบตำแหน่งสำหรับจำนวนที่จัดชั้นไม่ได้เท่านั้น เพื่อป้องกันการนับซ้ำ โครงสร้างนี้กำหนดให้ยอดปัจจุบันเป็นศูนย์ขึ้นไป
-
-ขอบเขตของ migration นี้คือทะเบียนหนังสือ ชุด รายการลงขาย ตำแหน่ง และยอดคงเหลือปัจจุบัน ข้อมูลหลัก Items ประวัติรับเข้า–ตัดออก ออเดอร์ขาย และคำขอจากอีเมลจะใช้หลักฐานและกฎของแต่ละส่วนเมื่อพัฒนาต่อ
+กู้เฉพาะฐานใหม่ ทบทวนสิทธิ์และเจ้าของแยกต่างหากเพราะ dump นี้ไม่เก็บ ACL ตั้ง DATABASE_URL ไปยังฐานกู้คืน ตรวจ `db:audit` เปรียบเทียบจำนวนรายการ ยอดและประวัติ แล้วลองระบบด้วยบัญชี runtime ก่อนสลับปลายทาง เก็บฐานเดิมไว้จนยืนยันผลและบันทึกเวลาที่กู้ได้จริง

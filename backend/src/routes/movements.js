@@ -1,12 +1,12 @@
 import { Router } from 'express'
 import { query } from '../db.js'
-import { likeOf, paging } from '../lib/http.js'
+import { HttpError, likeOf, paging } from '../lib/http.js'
 
 export const router = Router()
 
 // One row per movement with a display name and category resolved from whatever it points at
 const MOVES = `
-  SELECT m.id, m.occurred_at AS at, m.activity, m.quantity, coalesce(m.note, '') AS note, coalesce(m.operator, '') AS operator,
+  SELECT m.id, m.occurred_at AS at, m.activity, m.quantity, m.issue_channel, coalesce(m.note, '') AS note, coalesce(m.operator, '') AS operator,
     CASE WHEN m.card_id IS NOT NULL THEN 'cards'
          WHEN m.book_id IS NOT NULL OR m.book_set_listing_id IS NOT NULL THEN 'books'
          WHEN tl.zone = 'การ์ดเกม' THEN 'cards' ELSE 'books' END AS item_kind,
@@ -23,12 +23,12 @@ const MOVES = `
          WHEN c.id IS NOT NULL THEN coalesce(c.categories[1], 'ทั่วไป')
          WHEN li.id IS NOT NULL THEN 'เซ็ตหนังสือ'
          ELSE coalesce(tl.zone, 'ทั่วไป') END AS category
-  FROM stock_movements m
-  LEFT JOIN books b ON b.id = m.book_id
-  LEFT JOIN book_sets bs ON bs.id = b.book_set_id
-  LEFT JOIN cards c ON c.id = m.card_id
-  LEFT JOIN book_set_listings li ON li.id = m.book_set_listing_id
-  LEFT JOIN locations tl ON tl.id = m.to_location_id`
+  FROM "TD_stock_movements" m
+  LEFT JOIN "MD_books" b ON b.id = m.book_id
+  LEFT JOIN "MD_book_sets" bs ON bs.id = b.book_set_id
+  LEFT JOIN "MD_cards" c ON c.id = m.card_id
+  LEFT JOIN "MD_book_set_listings" li ON li.id = m.book_set_listing_id
+  LEFT JOIN "MD_locations" tl ON tl.id = m.to_location_id`
 
 const pct = (cur, prev) => (prev > 0 ? Math.round(((cur - prev) / prev) * 100) : null)
 
@@ -59,6 +59,10 @@ router.get('/', async (req, res) => {
   const params = []
   const add = (sql, v) => { params.push(v); where.push(sql.replace('?', `$${params.length}`)) }
   const date = /^\d{4}-\d{2}-\d{2}$/
+  for (const value of [req.query.from, req.query.to]) {
+    if (value && (typeof value !== 'string' || !date.test(value))) throw new HttpError(400, 'invalid date')
+  }
+  if (req.query.from && req.query.to && req.query.from > req.query.to) throw new HttpError(400, 'invalid date range')
   if (date.test(req.query.from ?? '') || date.test(req.query.to ?? '')) {
     if (date.test(req.query.from ?? '')) add('at >= ?::date', req.query.from)
     if (date.test(req.query.to ?? '')) add(`at < ?::date + interval '1 day'`, req.query.to)
@@ -67,7 +71,20 @@ router.get('/', async (req, res) => {
   }
   if (['books', 'cards'].includes(req.query.item_type)) add('item_kind = ?', req.query.item_type)
   if (req.query.category) add('category = ?', req.query.category)
-  if (['receive', 'issue', 'set', 'shelve'].includes(req.query.activity)) add('activity = ?', req.query.activity)
+  const { activity, issue_channel: channel } = req.query
+  if (channel !== undefined && channel !== 'all') {
+    if (channel !== 'shopee' && channel !== 'facebook' && channel !== 'none') {
+      throw new HttpError(400, 'invalid issue channel')
+    }
+    if (activity && activity !== 'all' && activity !== 'issue') {
+      throw new HttpError(400, 'issue channel requires issue activity')
+    }
+    where.push("activity = 'issue'")
+    if (channel === 'none') where.push('issue_channel IS NULL')
+    else add('issue_channel = ?', channel)
+  } else if (['receive', 'issue', 'set', 'shelve'].includes(activity)) {
+    add('activity = ?', activity)
+  }
   const term = String(req.query.search ?? '').trim()
   if (term) { params.push(likeOf(term)); where.push(`(name ILIKE $${params.length} OR title_jp ILIKE $${params.length} OR title_th ILIKE $${params.length} OR note ILIKE $${params.length} OR operator ILIKE $${params.length})`) }
   const w = where.join(' AND ')

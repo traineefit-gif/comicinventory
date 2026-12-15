@@ -1,3 +1,4 @@
+const escapeXml = s => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 // Procedurally generated artwork (SVG) used for test covers and the hero banner.
 // These are original placeholder illustrations, not copies of any published work.
 const uri = (svg) => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
@@ -44,14 +45,14 @@ export function coverUri({ title, volume, hue = 220, motif = 'slash' }) {
     else lines.push(w)
   }
   const text = lines.slice(0, 3).map((l, i) =>
-    `<text x="20" y="${338 + i * 26 - (Math.min(lines.length, 3) - 1) * 26}" font-family="Arial Black,Arial,sans-serif" font-weight="900" font-size="${l.length > 9 ? 22 : 26}" fill="#fff" stroke="${hsl(hue, 70, 15)}" stroke-width="5" paint-order="stroke" stroke-linejoin="round">${l.replace(/&/g, '&amp;')}</text>`).join('')
+    `<text x="20" y="${338 + i * 26 - (Math.min(lines.length, 3) - 1) * 26}" font-family="Arial Black,Arial,sans-serif" font-weight="900" font-size="${l.length > 9 ? 22 : 26}" fill="#fff" stroke="${hsl(hue, 70, 15)}" stroke-width="5" paint-order="stroke" stroke-linejoin="round">${escapeXml(l)}</text>`).join('')
   return uri(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 400">
     <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${hsl(hue, 85, 62)}"/><stop offset="1" stop-color="${hsl(hue + 30, 75, 38)}"/></linearGradient></defs>
     <rect width="300" height="400" fill="url(#g)"/>
     <svg x="0" y="0" width="300" height="400" viewBox="0 0 300 400">${motifs[motif](hue)}</svg>
     <rect y="270" width="300" height="130" fill="${hsl(hue, 70, 12)}" opacity=".55"/>
     ${text}
-    <circle cx="36" cy="36" r="20" fill="#fff"/><text x="36" y="44" text-anchor="middle" font-family="Arial Black,Arial,sans-serif" font-weight="900" font-size="22" fill="${hsl(hue, 80, 35)}">${volume}</text>
+    <circle cx="36" cy="36" r="20" fill="#fff"/><text x="36" y="44" text-anchor="middle" font-family="Arial Black,Arial,sans-serif" font-weight="900" font-size="22" fill="${hsl(hue, 80, 35)}">${escapeXml(volume)}</text>
     <rect x="1.500" y="1.500" width="297" height="397" fill="none" stroke="#000" stroke-opacity=".12" stroke-width="3"/>
   </svg>`)
 }
@@ -80,6 +81,6 @@ export function shelfUri(code, status = 'active') {
     <rect x="0" y="0" width="8" height="240" fill="#5b4330"/><rect x="392" y="0" width="8" height="240" fill="#5b4330"/>
     ${books}
     <rect x="122" y="62" width="156" height="92" rx="8" fill="#1d2b4f" stroke="#c9d6ee" stroke-width="3"/>
-    <text x="200" y="124" text-anchor="middle" font-family="Arial,sans-serif" font-weight="700" font-size="46" fill="#f1f5ff">${code.replace(/&/g, '&amp;')}</text>
+    <text x="200" y="124" text-anchor="middle" font-family="Arial,sans-serif" font-weight="700" font-size="46" fill="#f1f5ff">${escapeXml(code)}</text>
   </svg>`)
 }

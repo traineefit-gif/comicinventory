@@ -1,94 +1,162 @@
+import { coverUrl, issueFields, money, receiptItems, text } from '../lib/validation.js'
 import { Router } from 'express'
 import { query, tx } from '../db.js'
-import { OPERATOR } from '../config.js'
 import { HttpError, toId } from '../lib/http.js'
 import { newReceipt } from '../lib/receipts.js'
-import { statusSql, stockList } from '../lib/stock.js'
+import { CARDS_BASE } from '../lib/inventory-queries.js'
+import { stockList } from '../lib/stock.js'
 
 export const router = Router()
-
-export const CARDS_BASE = `
-  SELECT id, title, subtitle, categories, cover_url, price, location_id, location_code, quantity, ${statusSql('quantity')} AS status
-  FROM (
-    SELECT c.id, c.title, c.subtitle, c.categories, c.cover_url, c.price_thb AS price, c.location_id, l.code AS location_code, c.quantity_on_hand AS quantity
-    FROM cards c LEFT JOIN locations l ON l.id = c.location_id
-  ) c`
-
 router.get('/', async (req, res) => {
   res.json(await stockList(req, {
     base: CARDS_BASE,
-    search: (p) => `title ILIKE ${p} OR coalesce(subtitle, '') ILIKE ${p} OR array_to_string(categories, ' ') ILIKE ${p}`,
+    search: (p) => `title ILIKE ${p} OR coalesce(subtitle, '') ILIKE ${p} OR array_to_string(categories, ' ') ILIKE ${p} OR card_code ILIKE ${p}`,
     orders: { latest: 'id DESC', title: 'title, id', quantity: 'quantity ASC NULLS FIRST, id' },
   }))
+})
+
+function photoBytes(value) {
+  if (!value) return null
+  if (typeof value !== 'string' || value.length > 120_000 || value.length % 4 ||
+      !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) throw new HttpError(400, 'invalid card image')
+  const bytes = Buffer.from(value, 'base64')
+  if (bytes.length < 5 || bytes[0] !== 255 || bytes[1] !== 216 || bytes[2] !== 255 ||
+      bytes.at(-2) !== 255 || bytes.at(-1) !== 217) throw new HttpError(400, 'invalid card image')
+  return bytes
+}
+
+function collectionFields(value) {
+  if (value == null) return null
+  if (typeof value !== 'object' || Array.isArray(value)) throw new HttpError(400, 'invalid card collection details')
+  return {
+    nameTh: text(value.name_th, 150) || null, nameEn: text(value.name_en, 150) || null,
+    nameJp: text(value.name_jp, 150) || null, category: text(value.category, 64),
+    set: text(value.set_name, 80) || null, number: text(value.card_number, 40) || null,
+    rarity: text(value.rarity, 48) || null, language: text(value.language, 48) || null, photo: photoBytes(value.photo),
+  }
+}
+
+function assessmentFields(value) {
+  if (value == null) return null
+  if (typeof value !== 'object' || Array.isArray(value)) throw new HttpError(400, 'invalid card price assessment')
+  const amount = value => value == null ? null : money(value)
+  const sources = value.sources ?? []
+  if (!Array.isArray(sources) || sources.length > 10) throw new HttpError(400, 'invalid price sources')
+  const references = sources.map(item => {
+    const name = text(item?.name, 80)
+    if (!name) throw new HttpError(400, 'invalid price source')
+    return { name, link: coverUrl(item?.url) }
+  })
+  const low = amount(value.low), high = amount(value.high)
+  if (low != null && high != null && low > high) throw new HttpError(400, 'invalid assessment range')
+  return { low, high, references, fast: amount(value.fast), mid: amount(value.mid),
+    highSuggestion: amount(value.suggest_high), note: text(value.note, 500) || null }
+}
+
+router.get('/:id/image', async (req, res) => {
+  const { rows } = await query('SELECT photo_jpeg FROM "MD_cards" WHERE id = $1', [toId(req.params.id)])
+  if (!rows[0]?.photo_jpeg) throw new HttpError(404, 'card image not found')
+  res.type('image/jpeg').send(rows[0].photo_jpeg)
 })
 
 // ---- receiving: confirm a cart (one transaction, one receipt) ----
 // items: [{ card_id | new_card: { title, subtitle, cover_url }, quantity, cost_price, sell_price, location_id|null }]
 router.post('/receive', async (req, res) => {
-  const items = req.body?.items
-  if (!Array.isArray(items) || !items.length || items.length > 200) throw new HttpError(400, 'items required (1-200)')
-  const clean = items.map((it, n) => {
-    const quantity = Number(it.quantity), cost = Number(it.cost_price), price = Number(it.sell_price)
-    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 9999) throw new HttpError(400, `item ${n + 1}: quantity must be 1-9999`)
-    if (!(cost >= 0) || !(price > 0)) throw new HttpError(400, `item ${n + 1}: invalid cost or sell price`)
-    const title = String(it.new_card?.title ?? '').trim()
-    if (it.card_id == null && !title) throw new HttpError(400, `item ${n + 1}: card_id or new_card.title required`)
-    if (title.length > 150) throw new HttpError(400, `item ${n + 1}: title too long`)
-    const loc = it.location_id === '' || it.location_id == null ? null : toId(it.location_id)
-    return { id: it.card_id == null ? null : toId(it.card_id), nc: it.new_card ?? null, title, quantity, cost, price, loc }
+  const clean = receiptItems(req.body, 'card', (it) => {
+    const id = it.card_id == null ? null : toId(it.card_id)
+    const title = text(it.new_card?.title, 150)
+    if (!id && !title) throw new HttpError(400, 'card_id or new_card.title required')
+    return {
+      id, title, subtitle: text(it.new_card?.subtitle) || null, cover: coverUrl(it.new_card?.cover_url),
+      collection: id ? null : collectionFields(it.new_card?.collection), assessment: assessmentFields(it.assessment),
+    }
   })
 
   const out = await tx(async (c) => {
-    await c.query('SELECT pg_advisory_xact_lock(7001)')
-    const { no, id: receiptId } = await newReceipt(c, OPERATOR)
+    const { no, id: receiptId } = await newReceipt(c, req.user.name, clean)
     let units = 0, totalCost = 0, newCards = 0, priceChanges = 0
+    const cardCodes = new Set()
     for (const it of clean) {
-      let id = it.id, oldPrice = null
+      let id = it.id, oldPrice = null, name = it.title
+      const details = it.collection
+      if (!id && details?.category && details.set && details.number && details.language && details.rarity) {
+        const { rows } = await c.query(
+          `SELECT id FROM "MD_cards" WHERE lower(title) = lower($1) AND EXISTS
+             (SELECT 1 FROM unnest(categories) AS cat WHERE lower(cat) = lower($2))
+             AND lower(set_name) = lower($3) AND lower(card_number) = lower($4) AND lower(language) = lower($5)
+             AND lower(rarity) = lower($6) LIMIT 2`,
+          [name, details.category, details.set, details.number, details.language, details.rarity])
+        if (rows.length > 1) throw new HttpError(409, 'multiple matching cards')
+        id = rows[0]?.id ?? null
+      }
       if (id != null) {
-        const row = (await c.query('SELECT id, price_thb FROM cards WHERE id = $1 FOR UPDATE', [id])).rows[0]
+        const row = (await c.query('SELECT id, title, price_thb FROM "MD_cards" WHERE id = $1 FOR UPDATE', [id])).rows[0]
         if (!row) throw new HttpError(404, `card ${id} not found`)
         oldPrice = row.price_thb
+        name = row.title
+      } else if (details) {
+        id = (await c.query(
+          `INSERT INTO "MD_cards" (title, subtitle, categories, cover_url, quantity_on_hand, name_th, name_en, name_jp,
+             set_name, card_number, rarity, language, photo_jpeg)
+           VALUES ($1, $2, $3, $4, 0, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
+          [name, it.subtitle, details.category ? [details.category] : [], it.cover, details.nameTh, details.nameEn,
+            details.nameJp, details.set, details.number, details.rarity, details.language, details.photo])).rows[0].id
+        if (details.photo && !it.cover) await c.query('UPDATE "MD_cards" SET cover_url = $1 WHERE id = $2', ['/api/cards/' + id + '/image', id])
+        newCards++
       } else {
         id = (await c.query(
-          `INSERT INTO cards (title, subtitle, categories, cover_url, quantity_on_hand) VALUES ($1, $2, '{}', $3, 0) RETURNING id`,
-          [it.title, String(it.nc.subtitle ?? '').trim() || null, String(it.nc.cover_url ?? '').trim() || null])).rows[0].id
+          `INSERT INTO "MD_cards" (title, subtitle, categories, cover_url, quantity_on_hand) VALUES ($1, $2, '{}', $3, 0) RETURNING id`,
+          [it.title, it.subtitle, it.cover])).rows[0].id
         newCards++
       }
-      await c.query('INSERT INTO stock_receipt_items (receipt_id, card_id, location_id, quantity, cost_price) VALUES ($1,$2,$3,$4,$5)', [receiptId, id, it.loc, it.quantity, it.cost])
+      const receiptItem = await c.query(
+        'INSERT INTO "TD_stock_receipt_items" (receipt_id, card_id, location_id, quantity, cost_price) VALUES ($1,$2,$3,$4,$5) RETURNING id',
+        [receiptId, id, it.loc, it.quantity, it.cost])
+      if (it.assessment) {
+        const { low, high, references, fast, mid, highSuggestion, note } = it.assessment
+        await c.query(
+          `INSERT INTO "TD_card_price_assessments" (receipt_item_id, name_original, price_low, price_high, price_source,
+             price_link, suggest_fast, suggest_mid, suggest_high, suggest_note, sell_price)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+          [receiptItem.rows[0].id, name, low, high, references.map(row => row.name), references.map(row => row.link).filter(Boolean),
+            fast, mid, highSuggestion, note, it.price])
+      }
       // a card lives on one shelf: a chosen shelf moves it, otherwise it stays where it is
       const row = (await c.query(
-        `UPDATE cards SET quantity_on_hand = coalesce(quantity_on_hand, 0) + $1, price_thb = $2, location_id = coalesce($3, location_id), updated_at = now()
+        `UPDATE "MD_cards" SET quantity_on_hand = coalesce(quantity_on_hand, 0) + $1, price_thb = $2, location_id = coalesce($3, location_id), updated_at = now()
           WHERE id = $4 RETURNING location_id`, [it.quantity, it.price, it.loc, id])).rows[0]
       await c.query(
-        `INSERT INTO stock_movements (activity, card_id, quantity, to_location_id, receipt_id, note, operator) VALUES ('receive', $1, $2, $3, $4, $5, $6)`,
-        [id, it.quantity, row.location_id, receiptId, `รับเข้าการ์ด ${no}`, OPERATOR])
+        `INSERT INTO "TD_stock_movements" (activity, card_id, quantity, to_location_id, receipt_id, note, operator) VALUES ('receive', $1, $2, $3, $4, $5, $6)`,
+        [id, it.quantity, row.location_id, receiptId, `รับเข้าการ์ด ${no}`, req.user.name])
       if (oldPrice != null && Number(oldPrice) !== it.price) priceChanges++
+      cardCodes.add('C' + String(id).padStart(4, '0'))
       units += it.quantity
       totalCost += it.quantity * it.cost
     }
-    return { receipt_no: no, titles: clean.length, units, total_cost: Math.round(totalCost * 100) / 100, new_cards: newCards, price_changes: priceChanges }
+    return { receipt_no: no, titles: clean.length, units, total_cost: Math.round(totalCost * 100) / 100,
+      new_cards: newCards, price_changes: priceChanges, card_codes: [...cardCodes] }
+  }).catch(error => {
+    if (['42P01', '42703'].includes(error.code) && clean.some(item => item.collection || item.assessment)) {
+      throw new HttpError(503, 'card collection migration required')
+    }
+    throw error
   })
   res.status(201).json(out)
 })
 
 // ---- issuing ----
-const PURPOSES = ['sale', 'use', 'other']
 router.post('/issue', async (req, res) => {
-  const { card_id, quantity: q, unit_price: p, purpose, note } = req.body ?? {}
-  const quantity = Number(q), price = Number(p)
-  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 9999) throw new HttpError(400, 'quantity must be 1-9999')
-  if (!(price >= 0)) throw new HttpError(400, 'invalid price')
-  if (!PURPOSES.includes(purpose)) throw new HttpError(400, 'invalid purpose')
-  const text = String(note ?? '').trim()
-  if (text.length > 100) throw new HttpError(400, 'note too long')
+  const { quantity, price, purpose, note, issueChannel } = issueFields(req.body)
+  const card_id = toId(req.body.card_id)
   const out = await tx(async (c) => {
-    const card = (await c.query('SELECT id, location_id, quantity_on_hand FROM cards WHERE id = $1 FOR UPDATE', [toId(card_id)])).rows[0]
+    const card = (await c.query('SELECT id, location_id, quantity_on_hand FROM "MD_cards" WHERE id = $1 FOR UPDATE', [card_id])).rows[0]
     if (!card) throw new HttpError(404, 'card not found')
     if ((card.quantity_on_hand ?? 0) < quantity) throw new HttpError(409, `not enough stock (${card.quantity_on_hand ?? 0} left)`)
-    const left = (await c.query('UPDATE cards SET quantity_on_hand = quantity_on_hand - $1, updated_at = now() WHERE id = $2 RETURNING quantity_on_hand', [quantity, card.id])).rows[0].quantity_on_hand
+    const left = (await c.query('UPDATE "MD_cards" SET quantity_on_hand = quantity_on_hand - $1, updated_at = now() WHERE id = $2 RETURNING quantity_on_hand', [quantity, card.id])).rows[0].quantity_on_hand
     await c.query(
-      `INSERT INTO stock_movements (activity, card_id, quantity, from_location_id, unit_price, purpose, note, operator) VALUES ('issue', $1, $2, $3, $4, $5, $6, $7)`,
-      [card.id, quantity, card.location_id, price, purpose, text || null, OPERATOR])
+      `INSERT INTO "TD_stock_movements" (activity, card_id, quantity, from_location_id, unit_price, purpose, note, operator, issue_channel)
+       VALUES ('issue', $1, $2, $3, $4, $5, $6, $7, $8)`,
+      [card.id, quantity, card.location_id, price, purpose, note, req.user.name, issueChannel])
     return { card_id: card.id, issued: quantity, left }
   })
   res.status(201).json(out)
@@ -97,17 +165,20 @@ router.post('/issue', async (req, res) => {
 router.get('/issues/recent', async (req, res) => {
   const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 5))
   const { rows } = await query(
-    `SELECT m.id, m.occurred_at AS at, m.quantity, m.unit_price, m.purpose, coalesce(m.operator, '') AS operator, c.cover_url, c.title
-       FROM stock_movements m JOIN cards c ON c.id = m.card_id
+    `SELECT m.id, m.occurred_at AS at, m.quantity, m.unit_price, m.purpose, m.issue_channel, coalesce(m.operator, '') AS operator, c.cover_url, c.title
+       FROM "TD_stock_movements" m JOIN "MD_cards" c ON c.id = m.card_id
       WHERE m.activity = 'issue' ORDER BY m.occurred_at DESC, m.id DESC LIMIT $1`, [limit])
   res.json({ items: rows })
 })
 
 router.delete('/:id', async (req, res) => {
   const id = toId(req.params.id)
-  await query('DELETE FROM stock_movements WHERE card_id = $1', [id])
-  await query('DELETE FROM stock_receipt_items WHERE card_id = $1', [id])
-  const r = await query('DELETE FROM cards WHERE id = $1', [id])
-  if (!r.rowCount) throw new HttpError(404, 'not found')
+  await tx(async (c) => {
+    const card = await c.query('SELECT id FROM "MD_cards" WHERE id = $1 FOR UPDATE', [id])
+    if (!card.rowCount) throw new HttpError(404, 'not found')
+    await c.query('DELETE FROM "TD_stock_movements" WHERE card_id = $1', [id])
+    await c.query('DELETE FROM "TD_stock_receipt_items" WHERE card_id = $1', [id])
+    await c.query('DELETE FROM "MD_cards" WHERE id = $1', [id])
+  })
   res.status(204).end()
 })

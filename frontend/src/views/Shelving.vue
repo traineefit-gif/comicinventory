@@ -1,0 +1,238 @@
+<script setup>
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { api } from '@/api'
+import CameraScanner from '@/components/CameraScanner.vue'
+import Cover from '@/components/Cover.vue'
+import Icon from '@/components/Icon.vue'
+import PageBanner from '@/components/PageBanner.vue'
+import { ISBN_RE, normIsbn } from '@/utils/bookCode.js'
+import { useScanButton } from '@/stores/scan.js'
+import { useItemSearch } from '@/composables/useItemSearch.js'
+import { t } from '@/i18n'
+import { localized } from '@/utils/lang.js'
+
+const shelves = ref([])
+const shelfId = ref('')
+const destination = computed(() => shelves.value.find(shelf => String(shelf.id) === shelfId.value))
+const rows = ref([])
+const units = computed(() => rows.value.reduce((total, row) => total + (Number(row.quantity) || 0), 0))
+const shelfCode = ref('')
+const shelfInput = ref(null)
+const shelfError = ref('')
+const normalizeShelfCode = value => value.trim().replace(/^shelf:\s*/i, '').toUpperCase()
+const matchingShelves = computed(() => {
+  const query = normalizeShelfCode(shelfCode.value)
+  return shelves.value.filter(shelf => shelf.code.toUpperCase().includes(query))
+})
+const isbn = ref('')
+const bookInput = ref(null)
+const camera = ref('')
+const loading = ref(true)
+const lookup = ref(false)
+const saving = ref(false)
+const shelfLocked = computed(() => !!rows.value.length || lookup.value || saving.value)
+const error = ref('')
+const success = ref(null)
+const ctrl = new AbortController()
+const { found, state, reset } = useItemSearch('books')
+const valid = computed(() => rows.value.length && rows.value.every(row =>
+  Number.isInteger(row.quantity) && row.quantity >= 1 && row.quantity <= Math.min(row.available, 9999)))
+
+useScanButton((code) => {
+  if (!destination.value) {
+    error.value = 'sh.chooseFirst'
+  } else {
+    scanBook(code)
+  }
+})
+
+async function loadShelves() {
+  loading.value = true
+  shelfError.value = ''
+  try {
+    shelves.value = await api.activeLocations(ctrl.signal)
+  } catch {
+    if (!ctrl.signal.aborted) shelfError.value = 'sh.loadFailed'
+  } finally { loading.value = false }
+}
+loadShelves()
+onBeforeUnmount(() => ctrl.abort())
+
+watch(shelfId, () => {
+  error.value = ''
+  shelfError.value = ''
+  success.value = null
+  shelfCode.value = ''
+  nextTick(() => {
+    if (destination.value) bookInput.value?.focus()
+    else shelfInput.value?.focus()
+  })
+})
+
+function scanShelf(raw = shelfCode.value) {
+  if (loading.value || shelfError.value === 'sh.loadFailed' || shelfLocked.value) return
+  const code = normalizeShelfCode(raw)
+  if (!code) return
+  const match = shelves.value.find(shelf => shelf.code.toUpperCase() === code)
+  if (!match) {
+    shelfError.value = 'sh.shelfMissing'
+    return
+  }
+  chooseShelf(match)
+}
+
+function chooseShelf(shelf) {
+  if (shelfLocked.value) return
+  shelfError.value = ''
+  shelfId.value = String(shelf.id)
+}
+
+async function addBook(key) {
+  if (!destination.value || lookup.value || saving.value) return
+  lookup.value = true
+  error.value = ''
+  success.value = null
+  try {
+    const { book, shelves: stock } = await api.bookShelves(key, ctrl.signal)
+    const available = stock.find(shelf => shelf.location_id === null)?.quantity ?? 0
+    const row = rows.value.find(row => row.book.id === book.id)
+    if (!available || (row && (Number(row.quantity) || 0) >= Math.min(9999, available))) {
+      error.value = 'sh.noStock'
+    } else if (row) {
+      row.available = available
+      row.quantity = (Number(row.quantity) || 0) + 1
+    } else if (rows.value.length === 200) {
+      error.value = 'sh.batchLimit'
+    } else {
+      rows.value.push({ book, available, quantity: 1 })
+    }
+  } catch (e) {
+    if (!ctrl.signal.aborted) error.value = e.status === 404 ? 'sh.bookMissing' : 'state.errorBody'
+  } finally {
+    lookup.value = false
+    await nextTick()
+    bookInput.value?.focus()
+    bookInput.value?.select()
+  }
+}
+
+async function scanBook(raw = isbn.value) {
+  const code = normIsbn(raw)
+  if (!ISBN_RE.test(code)) { error.value = 'rc.invalid'; return }
+  isbn.value = ''
+  await addBook(code)
+}
+
+function onDetect(code) {
+  const mode = camera.value
+  camera.value = ''
+  if (mode === 'shelf') scanShelf(code)
+  else scanBook(code)
+}
+
+async function submit() {
+  if (!destination.value || !valid.value || saving.value || lookup.value) return
+  saving.value = true
+  error.value = ''
+  try {
+    success.value = await api.shelveBooks({
+      location_id: destination.value.id,
+      items: rows.value.map(({ book, quantity }) => ({ book_id: book.id, quantity })),
+    })
+    rows.value = []
+    reset()
+  } catch (e) {
+    error.value = e.status === 409 || e.status === 404 ? 'sh.stockChanged' : 'form.saveError'
+  } finally {
+    saving.value = false
+    nextTick(() => bookInput.value?.focus())
+  }
+}
+</script>
+
+<template>
+  <PageBanner icon="shelf" :title="t('mv.shelve')" :subtitle="t('sh.subtitle')" />
+
+  <div class="grid gap-4 lg:grid-cols-2">
+    <section class="card min-w-0 space-y-4 p-4 sm:p-5">
+      <h2 class="text-lg font-bold">{{ t('sh.destination') }}</h2>
+      <div v-if="destination" class="space-y-3">
+        <div class="flex flex-wrap items-center gap-3 rounded-xl border border-primary/20 bg-secondary p-4">
+          <span class="grid size-10 shrink-0 place-items-center rounded-xl bg-primary text-white"><Icon name="shelf" :size="22" /></span>
+          <div class="min-w-0 flex-1">
+            <strong class="block break-words text-xl text-primary">{{ destination.code }}</strong>
+            <p v-if="destination.zone" class="text-sm text-ink/70">{{ destination.zone }}</p>
+          </div>
+          <button type="button" class="btn !min-h-9" :disabled="shelfLocked" @click="shelfId = ''">{{ t('sh.changeShelf') }}</button>
+        </div>
+        <p v-if="rows.length" class="text-sm text-ink/70">{{ t('sh.shelfLocked') }}</p>
+      </div>
+      <p v-else-if="loading" role="status" class="text-sm text-ink/70">{{ t('state.loading') }}</p>
+      <button v-else-if="shelfError === 'sh.loadFailed'" type="button" class="btn" @click="loadShelves">{{ t('auth.retry') }}</button>
+      <template v-else-if="shelves.length">
+        <button type="button" class="btn btn-primary w-full gap-2 sm:w-auto" @click="camera = 'shelf'"><Icon name="camera" :size="18" />{{ t('sh.scanShelf') }}</button>
+        <form @submit.prevent="scanShelf()">
+          <label class="block text-sm font-semibold">
+            {{ t('sh.findShelf') }}
+            <input ref="shelfInput" v-model="shelfCode" type="text" class="mt-1 block h-11 w-full rounded-xl border border-line bg-surface px-3" :placeholder="t('sh.shelfCode')" maxlength="120" autocomplete="off" @input="shelfError = ''">
+          </label>
+        </form>
+        <ul v-if="matchingShelves.length" class="max-h-44 divide-y divide-line overflow-y-auto rounded-xl border border-line">
+          <li v-for="shelf in matchingShelves" :key="shelf.id">
+            <button type="button" class="flex w-full items-center gap-3 px-3 py-2.5 text-left hover:bg-secondary focus-visible:bg-secondary" @click="chooseShelf(shelf)">
+              <span class="font-semibold">{{ shelf.code }}</span>
+              <span class="min-w-0 flex-1 truncate text-sm text-ink/70">{{ shelf.zone }}</span>
+              <Icon name="chevronRight" :size="16" class="shrink-0 text-ink/60" />
+            </button>
+          </li>
+        </ul>
+        <p v-else-if="!shelfError" class="text-sm text-ink/70">{{ t('sh.noShelves') }}</p>
+      </template>
+      <p v-else class="text-sm text-ink/70">{{ t('sh.noAvailableShelves') }} <RouterLink to="/locations" class="font-semibold text-primary underline">{{ t('nav.locations') }}</RouterLink></p>
+      <p v-if="shelfError" role="alert" class="text-sm text-danger">{{ t(shelfError) }}</p>
+    </section>
+
+    <section class="card min-w-0 space-y-3 p-4 sm:p-5">
+      <h2 class="text-lg font-bold">{{ t('sh.books') }}</h2>
+      <form v-if="destination" class="flex flex-wrap items-end gap-2" @submit.prevent="scanBook()">
+        <label class="min-w-0 flex-1 text-sm font-semibold">
+          ISBN
+          <input ref="bookInput" v-model="isbn" :disabled="!destination || saving" class="mt-1 block h-11 w-full rounded-xl border border-line bg-surface px-3" inputmode="text" placeholder="978…" maxlength="25" autocomplete="off" required>
+        </label>
+        <button class="btn btn-primary" :disabled="!destination || lookup || saving" type="submit">{{ t('sh.add') }}</button>
+        <button class="btn" :disabled="!destination || lookup || saving" type="button" @click="camera = 'book'"><Icon name="camera" :size="16" />{{ t('sh.scanBook') }}</button>
+      </form>
+      <p class="text-sm text-ink/70">{{ t(destination ? 'sh.searchHint' : 'sh.chooseFirst') }}</p>
+      <ul v-if="destination && found.length" class="divide-y divide-line">
+        <li v-for="book in found" :key="book.id">
+          <button type="button" class="block w-full py-2 text-left font-medium text-primary" :disabled="lookup || saving" @click="addBook({ id: book.id }); reset()">{{ localized(book, 'title') }}<span v-if="book.volume_label"> · {{ book.volume_label }}</span></button>
+        </li>
+      </ul>
+      <p v-if="lookup || (destination && state === 'loading')" role="status" class="text-sm">{{ t('state.loading') }}</p>
+    </section>
+  </div>
+
+  <p v-if="error" role="alert" class="rounded-xl bg-danger-soft p-3 text-danger">{{ t(error) }}</p>
+  <p v-if="success" role="status" class="rounded-xl bg-success/15 p-3 text-success">{{ t('sh.done', { units: success.units, code: success.code }) }}</p>
+
+  <section class="card space-y-4 p-4 sm:p-5">
+    <h2 class="text-lg font-bold">{{ t('sh.pending') }}</h2>
+    <p v-if="!rows.length" class="text-sm text-ink/70">{{ t('sh.empty') }}</p>
+    <ul v-else class="divide-y divide-line">
+      <li v-for="row in rows" :key="row.book.id" class="flex flex-wrap items-center gap-3 py-3">
+        <Cover :src="row.book.cover_url" :title="localized(row.book, 'title')" :volume="row.book.volume" class="h-14 w-10 shrink-0 rounded" />
+        <div class="min-w-0 flex-1">
+          <p class="break-words font-semibold">{{ localized(row.book, 'title') }}<span v-if="row.book.volume_label"> · {{ row.book.volume_label }}</span></p>
+          <p class="text-xs text-ink/70">{{ t('sh.available', { n: row.available }) }}</p>
+        </div>
+        <input v-model.number="row.quantity" :aria-label="t('detail.quantity') + ' ' + localized(row.book, 'title')" :disabled="saving || lookup" type="number" min="1" :max="Math.min(row.available, 9999)" step="1" class="h-10 w-20 rounded-xl border border-line bg-surface px-2">
+        <button type="button" class="btn" :disabled="saving || lookup" :aria-label="t('sh.remove') + ' ' + localized(row.book, 'title')" @click="rows = rows.filter(item => item !== row)"><Icon name="x" :size="16" /></button>
+      </li>
+    </ul>
+    <div v-if="rows.length" class="flex flex-wrap items-center justify-between gap-2">
+      <p class="font-semibold">{{ t('sh.total', { n: units }) }}</p>
+      <button class="btn btn-primary" :disabled="!valid || saving || lookup" @click="submit">{{ t(saving ? 'state.loading' : 'sh.confirm') }}</button>
+    </div>
+  </section>
+  <CameraScanner v-if="camera" :mode="camera" @detect="onDetect" @close="camera = ''" />
+</template>

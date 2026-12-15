@@ -1,4 +1,5 @@
 <script setup>
+import { collectPages } from '@/utils/pagination.js'
 import { movementName } from '@/utils/lang.js'
 import { computed, ref } from 'vue'
 import { api } from '@/api'
@@ -16,7 +17,7 @@ const print = () => window.print()
 const report = useLoader(async (signal) => {
   const [all, mv, moves, loc, sets] = await Promise.all([
     api.summary(signal), api.movementsSummary({ days: days.value }, signal),
-    api.listMovements({ days: days.value, page: 1, limit: 1000 }, signal),
+    collectPages(api.listMovements, { days: days.value, limit: 1000 }, signal),
     api.locationsSummary(signal), api.setsSummary(signal),
   ])
   return { all, mv, moves, loc, sets }
@@ -48,11 +49,11 @@ function aggregate(items, n) {
 
 const loading = computed(() => report.status.value === 'loading')
 const d = computed(() => report.data.value)
-const A = computed(() => (d.value ? aggregate(d.value.moves.items ?? [], days.value) : null))
+const A = computed(() => (d.value ? aggregate(d.value.moves, days.value) : null))
 const attention = computed(() => (d.value ? ['low_stock', 'out_of_stock'].reduce((s, k) => s + (d.value.all.books?.[k] ?? 0) + (d.value.all.cards?.[k] ?? 0), 0) : null))
 const maxDaily = computed(() => Math.max(1, ...(A.value?.daily ?? []).flatMap((x) => [x.in, x.out])))
 const hasDaily = computed(() => A.value?.daily.some((x) => x.in || x.out))
-const seg = [['in_stock', 'bg-success', 'status.in'], ['low_stock', 'bg-warning', 'status.low'], ['out_of_stock', 'bg-danger', 'status.out']]
+const seg = [['in_stock', 'bg-success', 'status.in'], ['low_stock', 'bg-warning', 'status.low'], ['out_of_stock', 'bg-danger', 'status.out'], ['not_counted', 'bg-slate-500', 'status.notCounted']]
 </script>
 
 <template>

@@ -1,10 +1,11 @@
 // Light/dark theme. Follows the device setting until the user picks one with the button.
 import { ref } from 'vue'
+import { preference, setPreference } from '../utils/preferences.js'
 
 const KEY = 'theme'
 const mq = window.matchMedia('(prefers-color-scheme: dark)')
 
-const stored = () => { const v = localStorage.getItem(KEY); return v === 'dark' || v === 'light' ? v : null }
+const stored = () => { const v = preference(KEY); return v === 'dark' || v === 'light' ? v : null }
 const resolve = () => stored() ?? (mq.matches ? 'dark' : 'light')
 
 export const theme = ref(resolve())
@@ -17,8 +18,7 @@ export function applyTheme() {
 export function toggleTheme() {
   const next = theme.value === 'dark' ? 'light' : 'dark'
   // choosing the same theme as the device goes back to "automatic"
-  if ((next === 'dark') === mq.matches) localStorage.removeItem(KEY)
-  else localStorage.setItem(KEY, next)
+  setPreference(KEY, (next === 'dark') === mq.matches ? null : next)
   fadeThen(applyTheme)
 }
 
@@ -31,4 +31,10 @@ function fadeThen(fn) {
   fadeTimer = setTimeout(() => root.classList.remove('theme-fading'), 700)
 }
 
-mq.addEventListener('change', () => fadeThen(applyTheme))
+const onDeviceThemeChange = () => fadeThen(applyTheme)
+mq.addEventListener('change', onDeviceThemeChange)
+if (import.meta.hot) import.meta.hot.dispose(() => {
+  clearTimeout(fadeTimer)
+  document.documentElement.classList.remove('theme-fading')
+  mq.removeEventListener('change', onDeviceThemeChange)
+})

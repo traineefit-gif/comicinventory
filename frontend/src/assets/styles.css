@@ -1,5 +1,14 @@
 @import "tailwindcss";
 
+.stock-amount { color: #475569; }
+.stock-amount[data-status="in_stock"] { color: #166534; }
+.stock-amount[data-status="low_stock"] { color: #9a3412; }
+.stock-amount[data-status="out_of_stock"] { color: #b91c1c; }
+[data-theme="dark"] .stock-amount { color: #cbd5e1; }
+[data-theme="dark"] .stock-amount[data-status="in_stock"] { color: #86efac; }
+[data-theme="dark"] .stock-amount[data-status="low_stock"] { color: #fdba74; }
+[data-theme="dark"] .stock-amount[data-status="out_of_stock"] { color: #fca5a5; }
+
 @theme {
   --color-primary: #2563eb;
   --color-primary-dark: #1d4ed8;
@@ -120,6 +129,7 @@ body {
 .tab-pill[data-tone="success"] { --c: var(--color-success); }
 .tab-pill[data-tone="warning"] { --c: var(--color-warning); }
 .tab-pill[data-tone="danger"] { --c: var(--color-danger); }
+.tab-pill[data-tone="muted"] { --c: #64748b; }
 .tab-dot { width: .5rem; height: .5rem; border-radius: 9999px; background: var(--c); }
 .tab-pill[aria-selected="true"] .tab-dot { background: #fff; }
 [data-theme="dark"] .from-violet-50 { --tw-gradient-from: #271f4a; }

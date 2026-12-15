@@ -1,12 +1,12 @@
 <script setup>
 import { computed } from 'vue'
 import { t } from '@/i18n'
+import { STOCK_STATUS } from '@/utils/stockStatus.js'
 
 const props = defineProps({ status: String })
-const map = { in_stock: ['status.in', 'bg-success'], low_stock: ['status.low', 'bg-warning'], out_of_stock: ['status.out', 'bg-danger'] }
-const m = computed(() => map[props.status])
+const m = computed(() => STOCK_STATUS[props.status])
 </script>
 
 <template>
-  <span v-if="m" class="rounded-full px-2.5 py-1 text-xs font-semibold text-white" :class="m[1]">{{ t(m[0]) }}</span>
+  <span v-if="m" class="rounded-full px-2.5 py-1 text-xs font-semibold text-white" :class="m.fill">{{ t(m.label) }}</span>
 </template>

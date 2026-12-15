@@ -40,23 +40,23 @@ const GEMINI_SCHEMA = {
 
 async function callClaude(prompt) {
   const r = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
+    method: 'POST', redirect: 'error',
     headers: { 'content-type': 'application/json', 'x-api-key': ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
     body: JSON.stringify({ model: AI_MODEL, max_tokens: 1024, system: SYSTEM, tools: [TOOL], tool_choice: { type: 'tool', name: 'report_book' }, messages: [{ role: 'user', content: prompt }] }),
     signal: AbortSignal.timeout(20000),
   })
-  if (!r.ok) throw new Error(`${r.status} ${(await r.text()).slice(0, 200)}`)
+  if (!r.ok) throw new Error(String(r.status))
   return (await r.json()).content?.find((b) => b.type === 'tool_use')?.input ?? null
 }
 
 const post = (model, body) => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-  method: 'POST',
+  method: 'POST', redirect: 'error',
   headers: { 'content-type': 'application/json', 'x-goog-api-key': GEMINI_API_KEY },
   body: JSON.stringify(body),
   signal: AbortSignal.timeout(40000),
 })
 const textOf = async (r) => {
-  if (!r.ok) throw new Error(`${r.status} ${(await r.text()).slice(0, 200)}`)
+  if (!r.ok) throw new Error(String(r.status))
   return (await r.json()).candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? ''
 }
 
@@ -71,18 +71,25 @@ async function callGemini(prompt, deep) {
         contents: [{ role: 'user', parts: [{ text: prompt + '\n\nSearch the web to verify the book first. Reply with ONLY one JSON object with the keys: ' + TOOL.input_schema.required.join(', ') + '.' }] }],
       }))
       const m = text.match(/\{[\s\S]*\}/)
-      if (m) return JSON.parse(m[0])
-    } catch (e) { console.error('AI web search failed, using plain lookup:', e.message) }
+      if (m) return { ...JSON.parse(m[0]), _searched: true } // answer checked on the web
+    } catch { console.error('AI web search failed, using plain lookup') }
   }
   const text = await textOf(await post(AI_MODEL, {
     systemInstruction, contents, generationConfig: { responseMimeType: 'application/json', responseSchema: GEMINI_SCHEMA, temperature: 0.2 },
   }))
-  return text ? JSON.parse(text) : null
+  return text ? { ...JSON.parse(text), _searched: false } : null
 }
 
 // drop characters that cannot belong to a Thai / Japanese / English field (models sometimes slip in Korean or Cyrillic letters)
 const KEEP = /[\p{Script=Hangul}\p{Script=Cyrillic}\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Devanagari}]/gu
-const clean = (o) => o && Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'string' ? v.replace(KEEP, '').trim() : v]))
+function clean(o) {
+  if (!o || typeof o !== 'object') return null
+  const result = { _searched: AI_PROVIDER === 'gemini' && o._searched === true }
+  for (const k of Object.keys(FIELDS)) {
+    if (typeof o[k] === 'string') result[k] = o[k].replace(KEEP, '').trim().slice(0, 300)
+  }
+  return result
+}
 
 // Asks the AI to identify a new ISBN. `hint` is what the user typed to correct a wrong guess; `deep` turns on a web search (Gemini).
 // Returns the book fields, or null when AI is off / fails (the caller falls back to manual entry).
@@ -95,8 +102,8 @@ export async function identifyBook({ isbn, evidence, series, hint = '', deep = f
   })
   try {
     return clean(await (AI_PROVIDER === 'gemini' ? callGemini(prompt, deep) : callClaude(prompt)))
-  } catch (e) {
-    console.error(`AI lookup failed (${AI_PROVIDER}):`, e.message)
+  } catch {
+    console.error('AI lookup failed')
     return null
   }
 }

@@ -1,9 +1,18 @@
-// Settings read from the environment (see ../.env.example)
-export const PORT = Number(process.env.PORT ?? 3000)
-// stock <= this number is "low stock"
-export const LOW_STOCK_MAX = Number(process.env.LOW_STOCK_MAX ?? 5)
-// shown as the operator on movements until real sign-in exists
-export const OPERATOR = process.env.DEFAULT_OPERATOR ?? 'Alex K.'
+const mode = process.env.NODE_ENV || (process.env.npm_lifecycle_event === 'start' ? 'production' : 'development')
+if (!['production', 'development', 'test'].includes(mode)) throw new Error('Invalid NODE_ENV')
+export const PRODUCTION = mode === 'production'
+export const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID?.trim() || ''
+export const HOST = process.env.HOST || '127.0.0.1'
+function integer(name, fallback, min, max) {
+  const n = Number(process.env[name] ?? fallback)
+  if (!Number.isSafeInteger(n) || n < min || n > max) throw new Error('Invalid setting ' + name)
+  return n
+}
+export const PORT = integer('PORT', 3000, 1, 65535)
+export const SESSION_MAX_MS = integer('SESSION_MAX_HOURS', 720, 1, 8760) * 3600000
+export const SESSION_IDLE_MS = integer('SESSION_IDLE_HOURS', 168, 1, 8760) * 3600000
+export const LOW_STOCK_MAX = integer('LOW_STOCK_MAX', 5, 0, 2147483647)
+export const BOOK_LOW_STOCK_MAX = integer('BOOK_LOW_STOCK_MAX', 1, 0, 2147483647)
 // "off" skips the Open Library lookup on the receive page
 export const BOOK_API_ENABLED = process.env.BOOK_API !== 'off'
 // AI fills in title / author / publisher of a book that is new to the shop (receive page).

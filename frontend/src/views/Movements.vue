@@ -1,5 +1,6 @@
 <script setup>
 import { movementName } from '@/utils/lang.js'
+import { ISSUE_CHANNELS } from '@/utils/issueChannel.js'
 import { computed, reactive, ref, watch } from 'vue'
 import { api } from '@/api'
 import { t } from '@/i18n'
@@ -11,6 +12,7 @@ import DetailRow from '@/components/DetailRow.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import Icon from '@/components/Icon.vue'
 import Modal from '@/components/Modal.vue'
+import Pager from '@/components/Pager.vue'
 import StatCard from '@/components/StatCard.vue'
 
 const ACTIVITY = {
@@ -21,10 +23,11 @@ const ACTIVITY = {
 }
 const PERIODS = [7, 30, 90]
 const LIMIT = 6
+const isOutgoing = (m) => m.activity === 'issue' || m.quantity < 0
 
 const days = ref(30)
 const page = ref(1)
-const f = reactive({ item_type: 'all', category: 'all', activity: 'all', from: '', to: '' })
+const f = reactive({ item_type: 'all', category: 'all', activity: 'all', issue_channel: 'all', from: '', to: '' })
 const dates = reactive({ from: '', to: '' }) // typed dates, applied with the search button
 const categories = ref([])
 const detail = ref(null)
@@ -48,25 +51,19 @@ const allTotal = computed(() => (all.value ? (all.value.books?.total ?? 0) + (al
 const allSplit = computed(() => (all.value ? `${t('sum.books')} ${(all.value.books?.total ?? 0).toLocaleString()} · ${t('sum.cards')} ${(all.value.cards?.total ?? 0).toLocaleString()}` : ''))
 
 function refilter() { page.value = 1; moves.load() }
+function changeActivity() {
+  if (f.activity !== 'issue') f.issue_channel = 'all'
+  refilter()
+}
 function changePeriod() { f.from = f.to = dates.from = dates.to = ''; page.value = 1; stats.load(); moves.load() }
 function apply() { f.from = dates.from; f.to = dates.to; refilter() }
 function resetAll() {
-  Object.assign(f, { item_type: 'all', category: 'all', activity: 'all', from: '', to: '' })
+  Object.assign(f, { item_type: 'all', category: 'all', activity: 'all', issue_channel: 'all', from: '', to: '' })
   dates.from = dates.to = ''
   search.value = ''
   refilter()
 }
 function goto(p) { page.value = p; moves.load() }
-// page numbers with ellipsis: 1 2 3 … 8
-const pageList = computed(() => {
-  const n = pages.value, p = page.value
-  if (n <= 5) return Array.from({ length: n }, (_, i) => i + 1)
-  const set = new Set([1, 2, n, p - 1, p, p + 1].filter((x) => x >= 1 && x <= n))
-  const out = []
-  let last = 0
-  for (const x of [...set].sort((a, b) => a - b)) { if (x - last > 1) out.push('…'); out.push(x); last = x }
-  return out
-})
 
 const sel = 'h-11 rounded-xl border border-line bg-surface px-3 pr-2 text-sm font-semibold focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30'
 const dateCls = 'h-11 rounded-xl border border-line bg-surface px-3 text-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30'
@@ -95,8 +92,13 @@ const dateCls = 'h-11 rounded-xl border border-line bg-surface px-3 text-sm focu
     <select v-model="f.category" :aria-label="t('mv.allCategories')" :class="sel" @change="refilter">
       <option value="all">{{ t('mv.allCategories') }}</option><option v-for="c in categories" :key="c" :value="c">{{ c }}</option>
     </select>
-    <select v-model="f.activity" :aria-label="t('mv.allActivities')" :class="sel" @change="refilter">
+    <select v-model="f.activity" :aria-label="t('mv.allActivities')" :class="sel" @change="changeActivity">
       <option value="all">{{ t('mv.allActivities') }}</option><option v-for="(v, k) in ACTIVITY" :key="k" :value="k">{{ t(v.key) }}</option>
+    </select>
+    <select v-if="f.activity === 'issue'" v-model="f.issue_channel" :aria-label="t('is.channel')" :class="sel" @change="refilter">
+      <option value="all">{{ t('mv.allChannels') }}</option>
+      <option v-for="(label, value) in ISSUE_CHANNELS" :key="value" :value="value">{{ label }}</option>
+      <option value="none">{{ t('is.channelNone') }}</option>
     </select>
     <div class="ml-auto flex flex-wrap items-center gap-2">
       <input v-model="dates.from" type="date" :aria-label="t('mv.dateFrom')" :title="t('mv.dateFrom')" :class="dateCls">
@@ -116,8 +118,10 @@ const dateCls = 'h-11 rounded-xl border border-line bg-surface px-3 text-sm focu
         <table class="w-full min-w-[860px] text-sm">
           <thead class="border-b border-line bg-secondary/40">
             <tr>
-              <th v-for="k in ['mv.colDate', 'mv.colType', 'mv.colItem', 'mv.colQty', 'mv.colNote', 'mv.colBy']" :key="k" scope="col" class="px-4 py-3 text-left text-sm font-semibold text-ink/80">{{ t(k) }}</th>
-              <th class="w-px px-4"><span class="sr-only">{{ t('action.detail') }}</span></th>
+              <th v-for="k in ['mv.colDate', 'mv.colType', 'mv.colItem', 'mv.colQty']" :key="k" scope="col" class="px-4 py-3 text-left text-sm font-semibold text-ink/80">{{ t(k) }}</th>
+              <th v-if="f.activity === 'issue'" scope="col" class="whitespace-nowrap px-4 py-3 text-left text-sm font-semibold text-ink/80">{{ t('is.channel') }}</th>
+              <th v-for="k in ['mv.colNote', 'mv.colBy']" :key="k" scope="col" class="px-4 py-3 text-left text-sm font-semibold text-ink/80">{{ t(k) }}</th>
+              <th class="relative w-px px-4"><span class="sr-only">{{ t('action.detail') }}</span></th>
             </tr>
           </thead>
           <tbody>
@@ -125,7 +129,8 @@ const dateCls = 'h-11 rounded-xl border border-line bg-surface px-3 text-sm focu
               <td class="whitespace-nowrap px-4 py-3">{{ fmtDateTime(m.at) }}</td>
               <td class="px-4 py-3"><span class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold text-white" :class="ACTIVITY[m.activity].cls"><Icon :name="ACTIVITY[m.activity].ic" :size="13" />{{ t(ACTIVITY[m.activity].key) }}</span></td>
               <td class="px-4 py-3 font-medium">{{ movementName(m) }}</td>
-              <td class="px-4 py-3"><span v-if="m.quantity == null" class="text-ink/60">–</span><span v-else class="font-semibold" :class="m.quantity > 0 ? 'text-success' : 'text-danger'">{{ m.quantity > 0 ? '+' : '−' }}{{ Math.abs(m.quantity) }}</span></td>
+              <td class="px-4 py-3"><span v-if="m.quantity == null" class="text-ink/60">–</span><span v-else class="font-semibold" :class="!isOutgoing(m) ? 'text-success' : 'text-danger'">{{ !isOutgoing(m) ? '+' : '−' }}{{ Math.abs(m.quantity) }}</span></td>
+              <td v-if="f.activity === 'issue'" class="whitespace-nowrap px-4 py-3 text-ink/80">{{ ISSUE_CHANNELS[m.issue_channel] ?? t('is.channelNone') }}</td>
               <td class="px-4 py-3 text-ink/80">{{ m.note }}</td>
               <td class="whitespace-nowrap px-4 py-3"><span class="inline-flex items-center gap-2"><span class="flex h-6 w-6 items-center justify-center rounded-full bg-secondary text-xs font-bold text-primary">{{ m.operator[0] ?? '?' }}</span>{{ m.operator }}</span></td>
               <td class="px-4 py-2"><button type="button" class="btn !min-h-9 whitespace-nowrap !px-3 !text-[13px]" @click="detail = m">{{ t('action.detail') }}<Icon name="chevronRight" :size="14" /></button></td>
@@ -136,14 +141,7 @@ const dateCls = 'h-11 rounded-xl border border-line bg-surface px-3 text-sm focu
     </div>
     <div class="mt-4 flex flex-wrap items-center gap-3">
       <p class="text-sm text-ink/70">{{ t('mv.showing', { a: from, b: to, n: total }) }}</p>
-      <nav aria-label="pagination" class="ml-auto flex items-center gap-1.5">
-        <button type="button" :aria-label="t('page.prev')" class="btn !min-h-9 w-9 !px-0" :disabled="page <= 1" @click="goto(page - 1)"><Icon name="chevronLeft" :size="16" /></button>
-        <template v-for="(p, i) in pageList" :key="i">
-          <span v-if="p === '…'" class="px-1 text-ink/60">…</span>
-          <button v-else type="button" :aria-current="p === page ? 'page' : undefined" class="btn !min-h-9 w-9 !px-0" :class="p === page ? 'btn-primary' : ''" @click="goto(p)">{{ p }}</button>
-        </template>
-        <button type="button" :aria-label="t('page.next')" class="btn !min-h-9 w-9 !px-0" :disabled="page >= pages" @click="goto(page + 1)"><Icon name="chevronRight" :size="16" /></button>
-      </nav>
+      <Pager inline :page="page" :pages="pages" @go="goto" />
     </div>
   </template>
 
@@ -153,8 +151,9 @@ const dateCls = 'h-11 rounded-xl border border-line bg-surface px-3 text-sm focu
       <dl class="mt-3">
         <DetailRow :label="t('mv.colDate')">{{ fmtDateTime(detail.at) }}</DetailRow>
         <DetailRow :label="t('mv.colType')"><span class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold text-white" :class="ACTIVITY[detail.activity].cls"><Icon :name="ACTIVITY[detail.activity].ic" :size="13" />{{ t(ACTIVITY[detail.activity].key) }}</span></DetailRow>
-        <DetailRow :label="t('mv.colQty')"><span v-if="detail.quantity == null" class="text-ink/60">–</span><span v-else :class="detail.quantity > 0 ? 'text-success' : 'text-danger'">{{ detail.quantity > 0 ? '+' : '−' }}{{ Math.abs(detail.quantity) }}</span></DetailRow>
+        <DetailRow :label="t('mv.colQty')"><span v-if="detail.quantity == null" class="text-ink/60">–</span><span v-else :class="!isOutgoing(detail) ? 'text-success' : 'text-danger'">{{ !isOutgoing(detail) ? '+' : '−' }}{{ Math.abs(detail.quantity) }}</span></DetailRow>
         <DetailRow :label="t('mv.colNote')">{{ detail.note }}</DetailRow>
+        <DetailRow v-if="detail.activity === 'issue'" :label="t('is.channel')">{{ ISSUE_CHANNELS[detail.issue_channel] ?? t('is.channelNone') }}</DetailRow>
         <DetailRow :label="t('mv.colBy')">{{ detail.operator }}</DetailRow>
       </dl>
       <div class="mt-5 flex justify-end"><button type="button" class="btn btn-primary" data-autofocus @click="detail = null">{{ t('action.close') }}</button></div>

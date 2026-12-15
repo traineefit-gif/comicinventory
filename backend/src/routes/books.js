@@ -1,34 +1,63 @@
+import { setQuantity } from '../lib/book-quantity.js'
+import { coverUrl, issueFields, money, receiptItems, text, numeric } from '../lib/validation.js'
 import { Router } from 'express'
 import { query, tx } from '../db.js'
-import { BOOK_API_ENABLED, OPERATOR } from '../config.js'
-import { HttpError, toId } from '../lib/http.js'
-import { statusSql, stockList } from '../lib/stock.js'
-import { identifyBook } from '../lib/ai.js'
+import { booksBase, BOOKS_BASE } from '../lib/inventory-queries.js'
+import { HttpError, likeOf, paging, toId } from '../lib/http.js'
+import { stockList } from '../lib/stock.js'
+import { lookupBook, seriesRows } from '../lib/book-lookup.js'
 import { newReceipt } from '../lib/receipts.js'
 
 const ISBN_RE = /^([0-9]{13}|[0-9]{9}[0-9X])$/ // same rule as the books table
 
 export const router = Router()
 
-// One row per book with total quantity across shelves and the shelf holding the most copies
-export const BOOKS_BASE = `
-  SELECT id, isbn, title, title_jp, title_en, title_th, author_jp, author_en, author_th, publisher, volume, categories, cover_url, author, price, location_id, location_code, quantity, ${statusSql('quantity')} AS status
-  FROM (
-    SELECT bk.id, bk.isbn,
-           coalesce(nullif(bk.title_jp, ''), nullif(bs.title_jp, '')) AS title_jp, coalesce(nullif(bk.title_en, ''), nullif(bs.title_en, '')) AS title_en,
-           coalesce(nullif(bk.title_th, ''), nullif(bs.title_th, '')) AS title_th,
-           bk.author_jp, bk.author_en, bk.author_th, bk.publisher,
-           coalesce(nullif(bk.title_en, ''), nullif(bk.title_th, ''), nullif(bk.title_jp, ''), bs.title_en) AS title,
-           CASE WHEN bk.volume_label ~ '^[0-9]+$' THEN bk.volume_label::int END AS volume,
-           bk.categories, bk.cover_url, bk.price_thb AS price,
-           coalesce(nullif(bk.author_en, ''), nullif(bk.author_th, ''), nullif(bk.author_jp, ''), '') AS author,
-           (SELECT sum(i.quantity_on_hand)::int FROM book_inventory i WHERE i.book_id = bk.id) AS quantity,
-           (SELECT l.id FROM book_inventory i JOIN locations l ON l.id = i.location_id WHERE i.book_id = bk.id
-             ORDER BY i.quantity_on_hand DESC NULLS LAST LIMIT 1) AS location_id,
-           (SELECT l.code FROM book_inventory i JOIN locations l ON l.id = i.location_id WHERE i.book_id = bk.id
-             ORDER BY i.quantity_on_hand DESC NULLS LAST LIMIT 1) AS location_code
-    FROM books bk LEFT JOIN book_sets bs ON bs.id = bk.book_set_id
-  ) b`
+// Transfer already received copies from unassigned stock to one shelf.
+router.post('/shelve', async (req, res) => {
+  const { location_id, items } = req.body ?? {}
+  const destination = toId(location_id)
+  if (!Array.isArray(items) || !items.length || items.length > 200) {
+    throw new HttpError(400, 'items required (1-200)')
+  }
+  const ids = new Set()
+  const batch = items.map(item => {
+    const id = toId(item?.book_id)
+    const quantity = numeric(item?.quantity)
+    if (ids.has(id) || !Number.isInteger(quantity) || quantity < 1 || quantity > 9999) {
+      throw new HttpError(400, 'invalid or duplicate item')
+    }
+    ids.add(id)
+    return { id, quantity }
+  })
+  const result = await tx(async (c) => {
+    // Take the same book locks as receive, issue and count. Lock in ID order.
+    const locked = await c.query(
+      'SELECT id FROM "MD_books" WHERE id = ANY($1::bigint[]) ORDER BY id FOR UPDATE', [[...ids]])
+    if (locked.rowCount !== batch.length) throw new HttpError(404, 'book not found')
+    const shelf = (await c.query(
+      'SELECT id, code, status FROM "MD_locations" WHERE id = $1 FOR SHARE', [destination])).rows[0]
+    if (!shelf || shelf.status !== 'active') throw new HttpError(409, 'shelf unavailable')
+    let units = 0
+    for (const { id, quantity } of batch) {
+      const source = await c.query(
+        `UPDATE "TD_book_inventory" SET quantity_on_hand = quantity_on_hand - $2, updated_at = now()
+           WHERE book_id = $1 AND location_id IS NULL AND quantity_on_hand >= $2`, [id, quantity])
+      if (!source.rowCount) throw new HttpError(409, 'not enough unassigned stock')
+      await c.query(
+        `INSERT INTO "TD_book_inventory" (book_id, location_id, quantity_on_hand) VALUES ($1, $2, $3)
+           ON CONFLICT ON CONSTRAINT book_inventory_book_location_unique
+           DO UPDATE SET quantity_on_hand = coalesce("TD_book_inventory".quantity_on_hand, 0) + EXCLUDED.quantity_on_hand, updated_at = now()`,
+        [id, destination, quantity])
+      await c.query(
+        `INSERT INTO "TD_stock_movements" (activity, book_id, quantity, to_location_id, note, operator)
+           VALUES ('shelve', $1, $2, $3, $4, $5)`,
+        [id, quantity, destination, shelf.code, req.user.name])
+      units += quantity
+    }
+    return { location_id: shelf.id, code: shelf.code, units }
+  })
+  res.status(201).json(result)
+})
 
 router.get('/', async (req, res) => {
   res.json(await stockList(req, {
@@ -40,178 +69,132 @@ router.get('/', async (req, res) => {
 
 // ---- receiving: ISBN lookup ----
 const normIsbn = (s) => String(s ?? '').replace(/[\s-]/g, '').toUpperCase()
-
-// Open Library lookup by ISBN. Only the ISBN leaves the server. Returns null when disabled, not found or unreachable.
-async function bookApi(isbn) {
-  if (!BOOK_API_ENABLED) return null
-  try {
-    const r = await fetch(`https://openlibrary.org/api/books?bibkeys=ISBN:${isbn}&format=json&jscmd=data`, { signal: AbortSignal.timeout(4000) })
-    if (!r.ok) return null
-    const d = (await r.json())[`ISBN:${isbn}`]
-    if (!d?.title) return null
-    return {
-      title: d.title,
-      author: d.authors?.[0]?.name ?? '',
-      publisher: d.publishers?.[0]?.name ?? '',
-      cover_url: d.cover?.large ?? d.cover?.medium ?? null,
-    }
-  } catch {
-    return null
-  }
+// optional ISBN: '' / null -> null, otherwise it must be valid
+const optIsbn = (s, what = 'isbn') => {
+  if (s != null && typeof s !== 'string' && !Number.isSafeInteger(s)) throw new HttpError(400, 'invalid isbn')
+  const v = normIsbn(s)
+  if (!v) return null
+  if (!ISBN_RE.test(v)) throw new HttpError(400, `invalid ${what}`)
+  return v
 }
-
-// openBD (Japan's book database, no key needed) knows most books printed in Japan: title, author, publisher, sometimes a cover.
-// Only the ISBN leaves the server. Returns null when not found or unreachable.
-async function openBd(isbn) {
-  if (!BOOK_API_ENABLED || !/^97[89]4/.test(isbn)) return null
-  try {
-    const r = await fetch(`https://api.openbd.jp/v1/get?isbn=${isbn}`, { signal: AbortSignal.timeout(4000) })
-    const m = r.ok && (await r.json())?.[0]?.summary
-    if (!m?.title) return null
-    const [jp, en] = m.title.split(/\s+=\s+/) // "カリガリ! = KARI GARI! 3"
-    const vol = (en ?? jp).match(/\s(\d{1,3})$/)?.[1] ?? ''
-    const strip = (x) => (x ?? '').replace(/\s+\d{1,3}$/, '').trim()
-    return {
-      title_jp: strip(jp), title_en: strip(en), volume_label: m.volume || vol, series_jp: m.series || '',
-      author: String(m.author ?? '').replace(/[／/].*$/, '').replace(/\s*,\s*/g, ' ').trim(), publisher: m.publisher ?? '', cover_url: m.cover || null,
-    }
-  } catch {
-    return null
-  }
+// publication year: '' / null -> null, otherwise 1-9999
+const optYear = (v, what = 'publication_year') => {
+  if (v == null || (typeof v === 'string' && !v.trim())) return null
+  const n = numeric(v)
+  if (!Number.isInteger(n) || n < 1 || n > 9999) throw new HttpError(400, `${what} must be a year`)
+  return n
 }
-
-// a cover that really exists (Open Library answers 404 when it has none)
-async function olCover(isbn) {
-  if (!BOOK_API_ENABLED) return null
-  const url = `https://covers.openlibrary.org/b/isbn/${isbn}-L.jpg?default=false`
-  try { return (await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(4000) })).ok ? url : null } catch { return null }
+const optNotes = (v) => {
+  return text(v, 1000) || null
 }
-
-// "Chainsaw Man, Vol. 2" -> { name: "Chainsaw Man", volume: "2" }
-function splitVolume(raw) {
-  const m = raw.match(/^(.*?)[\s,:-]*(?:vol(?:ume)?\.?|#|no\.?|เล่ม(?:ที่)?)\s*(\d+)\s*$/i)
-  return m ? { name: m[1].trim(), volume: m[2] } : { name: raw.trim(), volume: '' }
+// a book picked by id (books with no ISBN) or by ISBN
+async function findBook(c, { book_id, isbn }) {
+  if (book_id != null && book_id !== '') return (await c.query('SELECT id, price_thb FROM "MD_books" WHERE id = $1 AND ($2::text IS NULL OR isbn = $2) FOR UPDATE', [toId(book_id), isbn])).rows[0]
+  if (isbn) return (await c.query('SELECT id, price_thb FROM "MD_books" WHERE isbn = $1 FOR UPDATE', [isbn])).rows[0]
+  return undefined
 }
 
 router.get('/lookup', async (req, res) => {
-  const isbn = normIsbn(req.query.isbn)
-  if (!ISBN_RE.test(isbn)) throw new HttpError(400, 'invalid isbn')
-  const { rows } = await query(`SELECT * FROM (${BOOKS_BASE}) x WHERE isbn = $1`, [isbn])
-  if (rows[0]) return res.json({ found: true, book: rows[0] })
-
+  const isbn = optIsbn(req.query.isbn)
   const hint = String(req.query.q ?? '').trim().slice(0, 200)
-  const again = req.query.refresh === '1' // the user asked to search again
-  const [ext, jp] = await Promise.all([bookApi(isbn), openBd(isbn)])
-  const evidence = { open_library: ext, openbd: jp }
-  const empty = { source: 'manual', cover_url: null, volume_label: '' }
-  const split = ext ? splitVolume(ext.title) : { name: '', volume: '' }
-  const base = ext ? { title_raw: ext.title, volume_label: split.volume, cover_url: ext.cover_url } : { ...empty, ...(jp && { title_raw: jp.title_jp, volume_label: jp.volume_label }) }
-  // same series already registered? reuse its spelling of title / author / publisher
-  if (ext && !again) {
-    const s = (await seriesRows(`lower($1) LIKE lower(coalesce(bs.title_en, '')) || '%' AND bs.title_en IS NOT NULL`, [split.name]))[0]
-    if (s) return res.json({ found: false, draft: { ...base, source: 'set', ...s, label: undefined } })
-  }
-  // otherwise ask Claude: it may recognise a registered series under a different spelling, or fill in a brand-new one
-  // fill what the AI left blank from the databases (never overwrites a name taken from the shop's own series)
-  const enrich = async (d, keepNames = false) => {
-    const out = { ...d }
-    const fill = (k, v) => { if (v && !out[k]) out[k] = v }
-    if (!keepNames) { fill('author_jp', jp?.author); fill('title_jp', jp?.title_jp); fill('publisher', /^[\x20-\x7e]+$/.test(jp?.publisher ?? '') ? jp.publisher : '') }
-    fill('author_jp', /[ぁ-んァ-ヶ一-龠]/.test(ext?.author ?? '') ? ext.author : '')
-    if (!keepNames) { fill('author_en', ext?.author && !/[ぁ-んァ-ヶ一-龠]/.test(ext.author) ? ext.author : ''); fill('publisher', ext?.publisher) }
-    fill('volume_label', jp?.volume_label)
-    fill('cover_url', jp?.cover_url)
-    if (!out.cover_url) out.cover_url = await olCover(isbn)
-    return out
-  }
-  const all = await seriesRows()
-  const ai = await identifyBook({ isbn, evidence, series: all, hint, deep: again })
-  if (ai) {
-    const volume = String(ai.volume_label || split.volume || '')
-    const s = ai.series_label && all.find((x) => x.label === ai.series_label)
-    if (s) return res.json({ found: false, draft: await enrich({ ...base, volume_label: volume, source: 'set', ...s, label: undefined }, true) })
-    if (ai.title_en || ai.title_jp || ai.title_th) {
-      const { series_label, confidence, ...names } = ai
-      return res.json({ found: false, draft: await enrich({ ...base, ...names, volume_label: volume, source: 'ai', confidence }) })
-    }
-  }
-  if (!ext) return res.json({ found: false, draft: await enrich({ ...base, ...(jp && { title_jp: jp.title_jp, title_en: jp.title_en }) }) })
-  res.json({ found: false, draft: await enrich({ ...base, source: 'manual', title_en: split.name, author_en: ext.author, publisher: ext.publisher }) })
+  res.json(await lookupBook(isbn, hint, req.query.refresh === '1'))
 })
-
-// One entry per series, using the names of its first registered book; longest series title first
-async function seriesRows(where = 'TRUE', params = []) {
-  const { rows } = await query(
-    `SELECT DISTINCT ON (bs.id) coalesce(bs.title_en, bs.title_th, bs.title_jp) AS label,
-            bs.title_jp, bs.title_en, bs.title_th, b.author_jp, b.author_en, b.author_th, b.publisher, length(bs.title_en) AS len
-       FROM book_sets bs JOIN books b ON b.book_set_id = bs.id
-      WHERE ${where}
-      ORDER BY bs.id, b.id`,
-    params,
-  )
-  return rows
-    .sort((a, b) => (b.len ?? 0) - (a.len ?? 0))
-    .map(({ len, ...r }) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v ?? ''])))
-}
 
 router.get('/series', async (_req, res) => {
   const rows = await seriesRows()
   res.json(rows.sort((a, b) => a.label.localeCompare(b.label)))
 })
 
+router.get('/series/catalog', async (req, res) => {
+  const { limit, offset } = paging(req.query, 12)
+  const term = String(req.query.search ?? '').trim()
+  const params = term ? [likeOf(term)] : []
+  const from = `FROM "MD_book_sets" s
+    WHERE EXISTS (SELECT 1 FROM "MD_books" b WHERE b.book_set_id = s.id)
+    ${term ? "AND (s.title_th ILIKE $1 OR s.title_en ILIKE $1 OR s.title_jp ILIKE $1)" : ''}`
+  const page = `SELECT id, title_th, title_en, title_jp, coalesce(
+      nullif(btrim(title_en), ''), nullif(btrim(title_th), ''), nullif(btrim(title_jp), '')
+    ) AS title ${from} ORDER BY title, id
+    LIMIT $${params.length + 1} OFFSET $${params.length + 2}`
+  const [count, list] = await Promise.all([
+    query(`SELECT count(*)::int AS total ${from}`, params),
+    query(`SELECT p.*,
+      (SELECT count(*)::int FROM "MD_books" b WHERE b.book_set_id = p.id) AS volumes,
+      (SELECT b.cover_url FROM "MD_books" b WHERE b.book_set_id = p.id AND b.cover_url <> '' ORDER BY b.id LIMIT 1) AS cover_url
+      FROM (${page}) p ORDER BY p.title, p.id`, [...params, limit, offset]),
+  ])
+  res.json({ items: list.rows, total: count.rows[0].total })
+})
+
+router.get('/series/catalog/:id/books', async (req, res) => {
+  const id = toId(req.params.id)
+  const { limit, offset } = paging(req.query, 12)
+  const [count, list] = await Promise.all([
+    query('SELECT count(*)::int AS total FROM "MD_books" WHERE book_set_id = $1', [id]),
+    query(`${booksBase('WHERE bk.book_set_id = $1')}
+      ORDER BY volume NULLS LAST, volume_label NULLS LAST, id LIMIT $2 OFFSET $3`, [id, limit, offset]),
+  ])
+  res.json({ items: list.rows, total: count.rows[0].total })
+})
+
 // ---- receiving: confirm a batch (one transaction) ----
 router.post('/receive', async (req, res) => {
-  const items = req.body?.items
-  if (!Array.isArray(items) || !items.length || items.length > 200) throw new HttpError(400, 'items required (1-200)')
-  const clean = items.map((it, n) => {
-    const isbn = normIsbn(it.isbn)
-    const quantity = Number(it.quantity), cost = Number(it.cost_price), price = Number(it.sell_price)
-    if (!ISBN_RE.test(isbn)) throw new HttpError(400, `item ${n + 1}: invalid isbn`)
-    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 9999) throw new HttpError(400, `item ${n + 1}: quantity must be 1-9999`)
-    if (!(cost >= 0) || !(price > 0)) throw new HttpError(400, `item ${n + 1}: invalid cost or sell price`)
-    const loc = it.location_id === '' || it.location_id == null ? null : toId(it.location_id)
-    return { isbn, quantity, cost, price, loc, nb: it.new_book ?? null }
+  const clean = receiptItems(req.body, 'book', (it) => {
+    const isbn = optIsbn(it.isbn)
+    const book_id = it.book_id == null || it.book_id === '' ? null : toId(it.book_id)
+    const nb = it.new_book ?? null
+    if (!isbn && !book_id && !nb) throw new HttpError(400, 'isbn, book_id or new_book required')
+    if (nb !== null) {
+      if (typeof nb !== 'object' || Array.isArray(nb)) throw new HttpError(400, 'invalid new_book')
+      for (const key of TEXT_FIELDS) {
+        if (key === 'cover_url') nb[key] = coverUrl(nb[key])
+        else if (key === 'volume_label' && Number.isInteger(nb[key])) nb[key] = String(nb[key])
+        else nb[key] = text(nb[key])
+      }
+    }
+    return { isbn, book_id, nb }
   })
 
   const out = await tx(async (c) => {
-    await c.query('SELECT pg_advisory_xact_lock(7001)') // receipt numbers stay unique under concurrency
-    const { no, id: receiptId } = await newReceipt(c, OPERATOR)
+    const { no, id: receiptId } = await newReceipt(c, req.user.name, clean)
     let units = 0, totalCost = 0, newBooks = 0, priceChanges = 0
 
     for (const it of clean) {
-      let book = (await c.query('SELECT id, price_thb FROM books WHERE isbn = $1', [it.isbn])).rows[0]
+      let book = await findBook(c, it)
+      if (!book && it.book_id != null && it.book_id !== '') throw new HttpError(404, `book ${it.book_id} not found`)
       if (!book) {
         if (!it.nb) throw new HttpError(400, `isbn ${it.isbn} is not registered and has no new_book data`)
         const nb = it.nb
         const names = [nb.title_en, nb.title_th, nb.title_jp].map((s) => String(s ?? '').trim())
-        if (!names.some(Boolean)) throw new HttpError(400, `isbn ${it.isbn}: a title in at least one language is required`)
+        if (!names.some(Boolean)) throw new HttpError(400, `${it.isbn ?? 'new book'}: a title in at least one language is required`)
+        const year = optYear(nb.publication_year), notes = optNotes(nb.notes)
         // join the series with the same English title, or start a new one
-        let setId = names[0] ? (await c.query('SELECT id FROM book_sets WHERE lower(title_en) = lower($1) LIMIT 1', [names[0]])).rows[0]?.id : null
-        setId ??= (await c.query('INSERT INTO book_sets (title_en, title_th, title_jp) VALUES ($1, $2, $3) RETURNING id', names.map((s) => s || null))).rows[0].id
+        let setId = names[0] ? (await c.query('SELECT id FROM "MD_book_sets" WHERE lower(title_en) = lower($1) LIMIT 1', [names[0]])).rows[0]?.id : null
+        setId ??= (await c.query('INSERT INTO "MD_book_sets" (title_en, title_th, title_jp) VALUES ($1, $2, $3) RETURNING id', names.map((s) => s || null))).rows[0].id
         book = (await c.query(
-          `INSERT INTO books (book_set_id, isbn, title_en, title_th, title_jp, author_en, author_th, author_jp, publisher, volume_label, cover_url, price_thb)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NULL) RETURNING id, price_thb`,
+          `INSERT INTO "MD_books" (book_set_id, isbn, title_en, title_th, title_jp, author_en, author_th, author_jp, publisher, volume_label, cover_url, publication_year, notes, price_thb)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NULL) RETURNING id, price_thb`,
           [setId, it.isbn, names[0] || null, names[1] || null, names[2] || null,
-            nb.author_en || null, nb.author_th || null, nb.author_jp || null, nb.publisher || null, nb.volume_label || null, nb.cover_url || null],
+            nb.author_en || null, nb.author_th || null, nb.author_jp || null, nb.publisher || null, nb.volume_label || null, nb.cover_url || null, year, notes],
         )).rows[0]
         newBooks++
       }
       if (book.price_thb !== it.price) {
-        await c.query('INSERT INTO price_history (book_id, old_price, new_price) VALUES ($1,$2,$3)', [book.id, book.price_thb, it.price])
-        await c.query('UPDATE books SET price_thb = $1 WHERE id = $2', [it.price, book.id])
+        await c.query('INSERT INTO "TD_price_history" (book_id, old_price, new_price) VALUES ($1,$2,$3)', [book.id, book.price_thb, it.price])
+        await c.query('UPDATE "MD_books" SET price_thb = $1 WHERE id = $2', [it.price, book.id])
         if (book.price_thb != null) priceChanges++
       }
-      await c.query('INSERT INTO stock_receipt_items (receipt_id, book_id, location_id, quantity, cost_price) VALUES ($1,$2,$3,$4,$5)', [receiptId, book.id, it.loc, it.quantity, it.cost])
+      await c.query('INSERT INTO "TD_stock_receipt_items" (receipt_id, book_id, location_id, quantity, cost_price) VALUES ($1,$2,$3,$4,$5)', [receiptId, book.id, it.loc, it.quantity, it.cost])
       await c.query(
-        `INSERT INTO book_inventory (book_id, location_id, quantity_on_hand) VALUES ($1,$2,$3)
+        `INSERT INTO "TD_book_inventory" (book_id, location_id, quantity_on_hand) VALUES ($1,$2,$3)
          ON CONFLICT ON CONSTRAINT book_inventory_book_location_unique
-         DO UPDATE SET quantity_on_hand = coalesce(book_inventory.quantity_on_hand, 0) + EXCLUDED.quantity_on_hand, updated_at = now()`,
+         DO UPDATE SET quantity_on_hand = coalesce("TD_book_inventory".quantity_on_hand, 0) + EXCLUDED.quantity_on_hand, updated_at = now()`,
         [book.id, it.loc, it.quantity],
       )
       await c.query(
-        `INSERT INTO stock_movements (activity, book_id, quantity, to_location_id, receipt_id, note, operator)
+        `INSERT INTO "TD_stock_movements" (activity, book_id, quantity, to_location_id, receipt_id, note, operator)
          VALUES ('receive', $1, $2, $3, $4, $5, $6)`,
-        [book.id, it.quantity, it.loc, receiptId, `รับเข้าด้วยการสแกน ${no}`, OPERATOR],
+        [book.id, it.quantity, it.loc, receiptId, `รับเข้าด้วยการสแกน ${no}`, req.user.name],
       )
       units += it.quantity
       totalCost += it.quantity * it.cost
@@ -224,45 +207,41 @@ router.post('/receive', async (req, res) => {
 // ---- issuing (เบิกออก) ----
 // A registered book with the shelves holding it (most copies first)
 router.get('/shelves', async (req, res) => {
-  const isbn = normIsbn(req.query.isbn)
-  if (!ISBN_RE.test(isbn)) throw new HttpError(400, 'invalid isbn')
-  const book = (await query(`SELECT * FROM (${BOOKS_BASE}) x WHERE isbn = $1`, [isbn])).rows[0]
+  const byId = req.query.id != null && req.query.id !== ''
+  const isbn = byId ? null : normIsbn(req.query.isbn)
+  if (!byId && !ISBN_RE.test(isbn)) throw new HttpError(400, 'invalid isbn')
+  const book = (await query(`SELECT * FROM (${BOOKS_BASE}) x WHERE ${byId ? 'id' : 'isbn'} = $1`, [byId ? toId(req.query.id) : isbn])).rows[0]
   if (!book) throw new HttpError(404, 'book not registered')
+  // stock that is not on a shelf yet has location_id / code null
   const shelves = (await query(
     `SELECT l.id AS location_id, l.code, l.zone, i.quantity_on_hand AS quantity
-       FROM book_inventory i JOIN locations l ON l.id = i.location_id
+       FROM "TD_book_inventory" i LEFT JOIN "MD_locations" l ON l.id = i.location_id
       WHERE i.book_id = $1 AND coalesce(i.quantity_on_hand, 0) > 0
-      ORDER BY i.quantity_on_hand DESC, l.code`, [book.id])).rows
+      ORDER BY i.quantity_on_hand DESC, l.code NULLS LAST`, [book.id])).rows
   res.json({ book, shelves })
 })
 
-const PURPOSES = ['sale', 'use', 'other']
 router.post('/issue', async (req, res) => {
-  const { isbn: rawIsbn, quantity: q, unit_price: p, purpose, note, location_id } = req.body ?? {}
-  const isbn = normIsbn(rawIsbn)
-  const quantity = Number(q), price = Number(p)
-  if (!ISBN_RE.test(isbn)) throw new HttpError(400, 'invalid isbn')
-  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 9999) throw new HttpError(400, 'quantity must be 1-9999')
-  if (!(price >= 0)) throw new HttpError(400, 'invalid price')
-  if (!PURPOSES.includes(purpose)) throw new HttpError(400, 'invalid purpose')
-  const text = String(note ?? '').trim()
-  if (text.length > 100) throw new HttpError(400, 'note too long')
-
+  const { quantity, price, purpose, note, issueChannel } = issueFields(req.body)
+  const { book_id, location_id } = req.body
+  const isbn = optIsbn(req.body.isbn)
+  if (!isbn && (book_id == null || book_id === '')) throw new HttpError(400, 'isbn or book_id required')
   const out = await tx(async (c) => {
-    const book = (await c.query('SELECT id FROM books WHERE isbn = $1', [isbn])).rows[0]
+    const book = await findBook(c, { book_id, isbn })
     if (!book) throw new HttpError(404, 'book not registered')
-    // the chosen shelf, or the one holding the most copies
+    // the chosen shelf ('none' = copies not on a shelf yet), or the one holding the most copies
+    const none = location_id === 'none'
     const inv = (await c.query(
-      `SELECT id, location_id, quantity_on_hand FROM book_inventory
-        WHERE book_id = $1 AND ($2::bigint IS NULL OR location_id = $2) AND coalesce(quantity_on_hand, 0) > 0
+      `SELECT id, location_id, quantity_on_hand FROM "TD_book_inventory"
+        WHERE book_id = $1 AND ($3 AND location_id IS NULL OR NOT $3 AND ($2::bigint IS NULL OR location_id = $2)) AND coalesce(quantity_on_hand, 0) > 0
         ORDER BY quantity_on_hand DESC LIMIT 1 FOR UPDATE`,
-      [book.id, location_id == null || location_id === '' ? null : toId(location_id)])).rows[0]
+      [book.id, none || location_id == null || location_id === '' ? null : toId(location_id), none])).rows[0]
     if (!inv || inv.quantity_on_hand < quantity) throw new HttpError(409, `not enough stock (${inv?.quantity_on_hand ?? 0} left)`)
-    const left = (await c.query('UPDATE book_inventory SET quantity_on_hand = quantity_on_hand - $1, updated_at = now() WHERE id = $2 RETURNING quantity_on_hand', [quantity, inv.id])).rows[0].quantity_on_hand
+    const left = (await c.query('UPDATE "TD_book_inventory" SET quantity_on_hand = quantity_on_hand - $1, updated_at = now() WHERE id = $2 RETURNING quantity_on_hand', [quantity, inv.id])).rows[0].quantity_on_hand
     await c.query(
-      `INSERT INTO stock_movements (activity, book_id, quantity, from_location_id, unit_price, purpose, note, operator)
-       VALUES ('issue', $1, $2, $3, $4, $5, $6, $7)`,
-      [book.id, quantity, inv.location_id, price, purpose, text || null, OPERATOR])
+      `INSERT INTO "TD_stock_movements" (activity, book_id, quantity, from_location_id, unit_price, purpose, note, operator, issue_channel)
+       VALUES ('issue', $1, $2, $3, $4, $5, $6, $7, $8)`,
+      [book.id, quantity, inv.location_id, price, purpose, note, req.user.name, issueChannel])
     return { book_id: book.id, issued: quantity, left_on_shelf: left }
   })
   res.status(201).json(out)
@@ -271,27 +250,92 @@ router.post('/issue', async (req, res) => {
 router.get('/issues/recent', async (req, res) => {
   const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 5))
   const { rows } = await query(
-    `SELECT m.id, m.occurred_at AS at, m.quantity, m.unit_price, m.purpose, coalesce(m.operator, '') AS operator,
+    `SELECT m.id, m.occurred_at AS at, m.quantity, m.unit_price, m.purpose, m.issue_channel, coalesce(m.operator, '') AS operator,
             b.isbn, b.cover_url, b.volume_label,
             coalesce(nullif(b.title_en, ''), nullif(b.title_th, ''), nullif(b.title_jp, ''), bs.title_en) AS title,
             coalesce(nullif(b.title_jp, ''), bs.title_jp) AS title_jp, coalesce(nullif(b.title_en, ''), bs.title_en) AS title_en, coalesce(nullif(b.title_th, ''), bs.title_th) AS title_th
-       FROM stock_movements m JOIN books b ON b.id = m.book_id LEFT JOIN book_sets bs ON bs.id = b.book_set_id
+       FROM "TD_stock_movements" m JOIN "MD_books" b ON b.id = m.book_id LEFT JOIN "MD_book_sets" bs ON bs.id = b.book_set_id
       WHERE m.activity = 'issue' ORDER BY m.occurred_at DESC, m.id DESC LIMIT $1`, [limit])
   res.json({ items: rows })
+})
+
+// ---- stock count (นับสต็อก): the number of copies actually on hand ----
+router.post('/:id/count', async (req, res) => {
+  const id = toId(req.params.id)
+  if (req.body?.only_if_uncounted !== undefined && typeof req.body.only_if_uncounted !== 'boolean') {
+    throw new HttpError(400, 'only_if_uncounted must be a boolean')
+  }
+  const quantity = numeric(req.body?.quantity)
+  if (!Number.isInteger(quantity) || quantity < 0 || quantity > 99999) throw new HttpError(400, 'quantity must be 0-99999')
+  const r = await tx(async (c) => {
+    if (!(await c.query('SELECT 1 FROM "MD_books" WHERE id = $1 FOR UPDATE', [id])).rowCount) throw new HttpError(404, 'not found')
+    if (req.body?.only_if_uncounted === true) {
+      const counted = await c.query('SELECT 1 FROM "TD_book_inventory" WHERE book_id = $1 AND quantity_on_hand IS NOT NULL LIMIT 1', [id])
+      if (counted.rowCount) throw new HttpError(409, 'book already counted')
+    }
+    return setQuantity(c, id, quantity, 'ปรับยอดจากการนับสต็อก', req.user.name)
+  })
+  res.json({ ...r, book: (await query(`SELECT * FROM (${BOOKS_BASE}) x WHERE id = $1`, [id])).rows[0] })
+})
+
+// ---- edit a book ----
+// Body: any of the text fields below, price, and quantity (the new total on hand).
+// A quantity change is applied to the shelf holding the most copies (a decrease spills over to the next shelves)
+// and is logged as a stock movement so the history still adds up.
+const TEXT_FIELDS = ['title_en', 'title_th', 'title_jp', 'author_en', 'author_th', 'author_jp', 'publisher', 'volume_label', 'cover_url']
+router.patch('/:id', async (req, res) => {
+  const id = toId(req.params.id)
+  const body = req.body ?? {}
+  const set = {}
+  for (const k of TEXT_FIELDS) {
+    if (body[k] === undefined) continue
+    const v = k === 'cover_url' ? coverUrl(body[k]) : text(body[k])
+    set[k] = v || null
+  }
+  if (body.isbn !== undefined) set.isbn = optIsbn(body.isbn)
+  if (body.publication_year !== undefined) set.publication_year = optYear(body.publication_year)
+  if (body.notes !== undefined) set.notes = optNotes(body.notes)
+  let price
+  if (body.price !== undefined && body.price !== '' && body.price !== null) {
+    price = money(body.price, 9999999)
+  }
+  let quantity
+  if (body.quantity !== undefined && body.quantity !== '' && body.quantity !== null) {
+    quantity = numeric(body.quantity)
+    if (!Number.isInteger(quantity) || quantity < 0 || quantity > 99999) throw new HttpError(400, 'quantity must be 0-99999')
+  }
+
+  const cols = Object.keys(set)
+  if (!cols.length && price === undefined && quantity === undefined) throw new HttpError(400, 'nothing to change')
+  await tx(async (c) => {
+    const book = (await c.query('SELECT id, book_set_id, price_thb, title_en, title_th, title_jp FROM "MD_books" WHERE id = $1 FOR UPDATE', [id])).rows[0]
+    if (!book) throw new HttpError(404, 'not found')
+    const names = ['title_en', 'title_th', 'title_jp'].map((k) => (k in set ? set[k] : book[k]))
+    if (!names.some(Boolean) && !book.book_set_id) throw new HttpError(400, 'a title in at least one language is required')
+
+    if (cols.length) await c.query(`UPDATE "MD_books" SET ${cols.map((k, i) => `${k} = $${i + 2}`).join(', ')} WHERE id = $1`, [id, ...cols.map((k) => set[k])])
+    if (price !== undefined && price !== book.price_thb) {
+      await c.query('INSERT INTO "TD_price_history" (book_id, old_price, new_price) VALUES ($1,$2,$3)', [id, book.price_thb, price])
+      await c.query('UPDATE "MD_books" SET price_thb = $1 WHERE id = $2', [price, id])
+    }
+    if (quantity !== undefined) await setQuantity(c, id, quantity, 'ปรับยอดคงเหลือจากการแก้ไขข้อมูลหนังสือ', req.user.name)
+  })
+  res.json((await query(`SELECT * FROM (${BOOKS_BASE}) x WHERE id = $1`, [id])).rows[0])
 })
 
 // ---- delete a book together with everything that points at it ----
 router.delete('/:id', async (req, res) => {
   const id = toId(req.params.id)
   const found = await tx(async (c) => {
+    if (!(await c.query('SELECT 1 FROM "MD_books" WHERE id = $1 FOR UPDATE', [id])).rowCount) return 0
     for (const sql of [
-      'DELETE FROM book_set_listing_books WHERE book_id = $1',
-      'DELETE FROM stock_movements WHERE book_id = $1',
-      'DELETE FROM stock_receipt_items WHERE book_id = $1',
-      'DELETE FROM price_history WHERE book_id = $1',
-      'DELETE FROM book_inventory WHERE book_id = $1',
+      'DELETE FROM "MD_book_set_listing_books" WHERE book_id = $1',
+      'DELETE FROM "TD_stock_movements" WHERE book_id = $1',
+      'DELETE FROM "TD_stock_receipt_items" WHERE book_id = $1',
+      'DELETE FROM "TD_price_history" WHERE book_id = $1',
+      'DELETE FROM "TD_book_inventory" WHERE book_id = $1',
     ]) await c.query(sql, [id])
-    return (await c.query('DELETE FROM books WHERE id = $1', [id])).rowCount
+    return (await c.query('DELETE FROM "MD_books" WHERE id = $1', [id])).rowCount
   })
   if (!found) throw new HttpError(404, 'not found')
   res.status(204).end()

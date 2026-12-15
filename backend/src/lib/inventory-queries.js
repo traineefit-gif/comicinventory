@@ -1,0 +1,33 @@
+import { statusSql } from './stock.js'
+import { BOOK_LOW_STOCK_MAX } from '../config.js'
+
+// One row per book with total quantity across shelves and the shelf holding the most copies
+export const booksBase = (filter = '') => `
+  SELECT id, isbn, title, title_jp, title_en, title_th, author_jp, author_en, author_th, publisher, volume, volume_label, publication_year, notes, categories, cover_url, author, price, location_id, location_code, quantity, ${statusSql('quantity', BOOK_LOW_STOCK_MAX)} AS status
+  FROM (
+    SELECT bk.id, bk.isbn,
+           coalesce(nullif(bk.title_jp, ''), nullif(bs.title_jp, '')) AS title_jp, coalesce(nullif(bk.title_en, ''), nullif(bs.title_en, '')) AS title_en,
+           coalesce(nullif(bk.title_th, ''), nullif(bs.title_th, '')) AS title_th,
+           bk.author_jp, bk.author_en, bk.author_th, bk.publisher,
+           coalesce(nullif(bk.title_en, ''), nullif(bk.title_th, ''), nullif(bk.title_jp, ''), bs.title_en) AS title,
+           CASE WHEN bk.volume_label ~ '^[0-9]{1,9}$' THEN bk.volume_label::int END AS volume, bk.volume_label,
+           bk.categories, bk.cover_url, bk.price_thb AS price, bk.publication_year, bk.notes,
+           coalesce(nullif(bk.author_en, ''), nullif(bk.author_th, ''), nullif(bk.author_jp, ''), '') AS author,
+           (SELECT sum(i.quantity_on_hand)::int FROM "TD_book_inventory" i WHERE i.book_id = bk.id) AS quantity,
+           (SELECT l.id FROM "TD_book_inventory" i JOIN "MD_locations" l ON l.id = i.location_id WHERE i.book_id = bk.id
+             ORDER BY i.quantity_on_hand DESC NULLS LAST, i.id LIMIT 1) AS location_id,
+           (SELECT l.code FROM "TD_book_inventory" i JOIN "MD_locations" l ON l.id = i.location_id WHERE i.book_id = bk.id
+             ORDER BY i.quantity_on_hand DESC NULLS LAST, i.id LIMIT 1) AS location_code
+    FROM "MD_books" bk LEFT JOIN "MD_book_sets" bs ON bs.id = bk.book_set_id
+    ${filter}
+  ) b`
+export const BOOKS_BASE = booksBase()
+
+const collectionCode = "('C' || lpad(id::text, greatest(4, length(id::text)), '0'))"
+
+export const CARDS_BASE = `
+  SELECT id, ${collectionCode} AS card_code, title, subtitle, categories, cover_url, price, location_id, location_code, quantity, ${statusSql('quantity')} AS status
+  FROM (
+    SELECT c.id, c.title, c.subtitle, c.categories, c.cover_url, c.price_thb AS price, c.location_id, l.code AS location_code, c.quantity_on_hand AS quantity
+    FROM "MD_cards" c LEFT JOIN "MD_locations" l ON l.id = c.location_id
+  ) c`

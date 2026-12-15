@@ -1,0 +1,147 @@
+export const CARD_MARKETS = {
+  tcgcardprice: { label: 'TCGCardPrice', domain: 'tcgcardprice.com' },
+  cardstreet: { label: 'Cardstreet', domain: 'cardstreet.app' },
+  cardzcenter: { label: 'Cardz Center', domain: 'cardzcenter.com' },
+  yuyutei: { label: 'Yuyu-tei', domain: 'yuyu-tei.jp' },
+  ebay: { label: 'eBay', domain: 'ebay.com' },
+  cardhobby: { label: 'CardHobby', domain: 'cardhobby.com.cn' },
+}
+export const GAMES = {
+  Pokémon: 'poc', 'One Piece': 'opc', 'Yu-Gi-Oh!': 'ygo', 'Cardfight!! Vanguard': 'vg',
+  'Weiss Schwarz': 'ws', 'Union Arena': 'ua', 'Dragon Ball': 'dbfw', Other: '',
+}
+export function recognizedGame(value) {
+  if (Object.hasOwn(GAMES, value)) return value
+  const label = value.normalize('NFKC').toLowerCase()
+  if (/^(?:one\s*piece(?:\s*(?:card game|tcg))?|ワンピース(?:カードゲーム)?|วันพีซ)$/.test(label)) return 'One Piece'
+  if (/^pok[eé]mon(?:\s*(?:trading card game|tcg))?$/.test(label)) return 'Pokémon'
+  return ''
+}
+export const CURRENCIES = ['THB', 'JPY', 'USD', 'EUR', 'CNY']
+const fieldLimits = { name: 160, game: 64, number: 40, setCode: 40, rarity: 48, language: 48, condition: 48 }
+export const safeCard = (card = {}) => Object.fromEntries(Object.entries(fieldLimits).map(([key, max]) =>
+  [key, typeof card?.[key] === 'string' ? card[key].trim().slice(0, max) : '']))
+
+function marketUrl(value, source) {
+  try {
+    const url = new URL(value)
+    const domain = CARD_MARKETS[source].domain
+    if (url.protocol === 'https:' && !url.username && !url.password &&
+        (url.hostname === domain || url.hostname.endsWith('.' + domain))) return url.href
+  } catch { /* Imported records can omit the link. */ }
+  return ''
+}
+
+export function marketLinks(card) {
+  const words = [card.name, card.number, card.setCode, card.language].filter(Boolean).join(' ')
+  const q = encodeURIComponent(words)
+  const market = Object.hasOwn(GAMES, card.game) ? GAMES[card.game] : ''
+  return {
+    tcgcardprice: `https://www.tcgcardprice.com/search?q=${q}`,
+    cardstreet: `https://cardstreet.app/search?q=${q}`,
+    cardzcenter: `https://www.cardzcenter.com/search?q=${q}`,
+    yuyutei: market ? `https://yuyu-tei.jp/sell/${market}/s/search?search_word=${q}`
+      : 'https://www.google.com/search?q=' + encodeURIComponent('site:yuyu-tei.jp ' + words),
+    ebay: `https://www.ebay.com/sch/i.html?_nkw=${q}&LH_Complete=1&LH_Sold=1`,
+  }
+}
+
+export function externalCardSearch(card) {
+  const chinese = /^(zh(?:[-_](?:cn|hans))?|simplified chinese|chinese|จีน|简体中文)$/i.test(card.language)
+  const words = [card.name, card.number, card.setCode, chinese ? 'Chinese' : card.language].filter(Boolean)
+  return {
+    web: 'https://www.google.com/search?q=' + encodeURIComponent([...words, card.game, 'card price'].join(' ')),
+    pikaqian: card.game === 'Pokémon' && chinese
+      ? 'https://pikaqian.com/search?q=' + encodeURIComponent(card.name) : '',
+  }
+}
+
+export function cardHobbySearch(card) {
+  if (!externalCardSearch(card).pikaqian || !/\p{Script=Han}/u.test(card.name) || !/^\d{1,3}\/\d{1,3}$/.test(card.number) ||
+      (card.condition && !/^ungraded$/i.test(card.condition))) return ''
+  return 'https://www.google.com/search?q=' + encodeURIComponent('site:cardhobby.com.cn/market/item ' + card.name + ' ' + card.number)
+}
+
+export function safeOffer(row) {
+  if (!Object.hasOwn(CARD_MARKETS, row?.source)) return null
+  const raw = typeof row.price === 'string' ? row.price.trim().replaceAll(',', '') : row.price
+  const price = typeof raw === 'number' || (typeof raw === 'string' && /^\d+(\.\d+)?$/.test(raw)) ? Number(raw) : NaN
+  if (!Number.isFinite(price) || price <= 0 || price > 1e8 || !CURRENCIES.includes(row.currency)) return null
+  return {
+    source: row.source, price, currency: row.currency,
+    url: marketUrl(row.url, row.source),
+    notes: typeof row.notes === 'string' ? row.notes.slice(0, 240) : '',
+    manual: row.manual === true,
+    ...(row.source === 'cardhobby' ? { kind: 'auctionBid' } : {}),
+  }
+}
+
+const safeDate = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : ''
+export const cardKey = card => JSON.stringify(Object.values(safeCard(card)).map(value => value.toLowerCase()))
+
+export function importMarketBackup(payload) {
+  if (!Array.isArray(payload?.history) && !Array.isArray(payload?.valuationList)) throw new Error('invalid backup')
+  return [payload.history, payload.valuationList].flatMap((group, index) => {
+    if (!Array.isArray(group)) return []
+    return group.slice(0, 200).flatMap(item => {
+      const card = safeCard(item?.query ?? item?.result?.query ?? item?.result?.card ?? item?.card)
+      if (!card.name) return []
+      const result = item.result ?? item
+      const sources = result.sources ?? {}
+      const offers = Object.keys(CARD_MARKETS).flatMap(source => {
+        const row = sources[source]
+        if (row?.status !== 'found' && row?.status !== 'manual') return []
+        const offer = safeOffer({ ...row, source, url: row.source_url, manual: row.status === 'manual' })
+        return offer ? [offer] : []
+      })
+      return [{ card, offers, savedAt: safeDate(item.savedAt ?? result.timestamp), imported: true, pinned: index === 1 }]
+    })
+  })
+}
+
+export function mergeMarketHistory(existing, incoming) {
+  const entries = new Map()
+  for (const row of [...incoming, ...existing]) {
+    const key = cardKey(row.card)
+    const previous = entries.get(key)
+    if (!previous) entries.set(key, { ...row })
+    else if (row.pinned) previous.pinned = true
+  }
+  return [...entries.values()].slice(0, 200)
+}
+
+export function thbRange(offers) {
+  const prices = offers.filter(row => row.currency === 'THB').map(row => row.price).sort((a, b) => a - b)
+  if (!prices.length) return null
+  return { low: prices[0], high: prices.at(-1), median: (prices[Math.floor((prices.length - 1) / 2)] + prices[Math.floor(prices.length / 2)]) / 2 }
+}
+
+export function thaiMarketAverage(offers) {
+  const prices = offers.filter(({ source, currency }) =>
+    currency === 'THB' && ['tcgcardprice', 'cardstreet', 'cardzcenter'].includes(source))
+  if (!prices.length) return null
+  const average = prices.reduce((sum, { price }) => sum + price, 0) / prices.length
+  return { price: Math.round(average * 100) / 100, count: prices.length }
+}
+
+export function amountInBaht(offer, rates) {
+  if (!offer) return null
+  if (offer.currency === 'THB') return offer.price
+  const rate = rates.find(row => row.currency === offer.currency)?.thb
+  return Number.isFinite(rate) && rate > 0 ? offer.price * rate : null
+}
+
+export function marketSummary(offers, rates) {
+  const prices = offers.filter(offer => offer.kind !== 'auctionBid')
+    .map(offer => amountInBaht(offer, rates)).filter(price => price !== null).sort((a, b) => a - b)
+  if (!prices.length) return null
+  const average = prices.reduce((sum, price) => sum + price, 0) / prices.length
+  const thai = thaiMarketAverage(offers)
+  const recommended = Math.round((thai ? thai.price * 0.7 + average * 0.3 : average) * 100) / 100
+  return {
+    count: prices.length, average,
+    low: prices[0], high: prices.at(-1),
+    median: (prices[Math.floor((prices.length - 1) / 2)] + prices[Math.floor(prices.length / 2)]) / 2,
+    recommended, quickLow: recommended * 0.85, quickHigh: recommended * 0.9,
+  }
+}

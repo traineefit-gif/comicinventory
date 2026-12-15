@@ -1,7 +1,6 @@
 import { Router } from 'express'
 import { summaryOf } from '../lib/stock.js'
-import { BOOKS_BASE } from './books.js'
-import { CARDS_BASE } from './cards.js'
+import { BOOKS_BASE, CARDS_BASE } from '../lib/inventory-queries.js'
 
 export const router = Router()
 

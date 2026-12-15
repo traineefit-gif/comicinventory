@@ -10,29 +10,44 @@ const stats = useLoader((signal) => api.summary(signal))
 stats.load()
 
 const loading = computed(() => stats.status.value === 'loading')
-const d = computed(() => stats.data.value)
-// totals cover books and cards together; the small line shows the split
-const sum = (k) => (d.value ? (d.value.books?.[k] ?? 0) + (d.value.cards?.[k] ?? 0) : null)
-const split = (k) => (d.value ? `${t('sum.books')} ${(d.value.books?.[k] ?? 0).toLocaleString()} · ${t('sum.cards')} ${(d.value.cards?.[k] ?? 0).toLocaleString()}` : '')
+const books = computed(() => stats.data.value?.books)
+const metrics = [
+  { tone: 'primary', field: 'total', label: 'books.title', filter: 'all' },
+  { tone: 'success', field: 'in_stock', label: 'stat.in', filter: 'in_stock' },
+  { tone: 'warning', field: 'low_stock', label: 'stat.low', filter: 'low_stock' },
+  { tone: 'danger', field: 'out_of_stock', label: 'stat.out', filter: 'out_of_stock' },
+]
 </script>
 
 <template>
-  <section class="relative overflow-hidden rounded-3xl px-6 py-8 shadow-[var(--shadow-card)] sm:min-h-[220px] sm:px-10 sm:py-12" style="background:linear-gradient(120deg,#dbeafe 0%,#eff6ff 55%,#fff 100%)">
-    <img src="/img/hero.png" alt="" aria-hidden="true" class="absolute inset-0 h-full w-full object-cover" style="object-position:50% 78%">
-    <img src="/img/hero-dark.png" alt="" aria-hidden="true" class="hero-dark absolute inset-0 h-full w-full object-cover" style="object-position:50% 78%">
-    <div aria-hidden="true" class="hero-light absolute inset-0" style="background:linear-gradient(90deg,rgba(255,255,255,.88) 0%,rgba(255,255,255,.7) 40%,rgba(255,255,255,0) 75%)"></div>
-    <div aria-hidden="true" class="hero-dark absolute inset-0" style="background:linear-gradient(90deg,rgba(11,18,32,.8) 0%,rgba(11,18,32,.55) 40%,rgba(11,18,32,0) 75%)"></div>
-    <div class="relative max-w-xl">
-      <h1 class="text-3xl font-bold italic sm:text-5xl" style="font-family:Poppins,sans-serif">Comic <span class="text-primary">Inventory</span></h1>
-      <p class="mt-3 text-base font-medium text-ink/80 sm:text-lg">{{ t('hero.sub') }}</p>
+  <section class="dashboard-hero relative flex min-h-44 items-center overflow-hidden rounded-2xl px-5 py-6 shadow-[var(--shadow-card)] sm:min-h-48 sm:px-9">
+    <img src="/img/hero.png" alt="" fetchpriority="high" class="dashboard-hero-art absolute inset-0 h-full w-full object-cover">
+    <img src="/img/hero-dark.png" alt="" class="hero-dark dashboard-hero-art absolute inset-0 h-full w-full object-cover">
+    <div aria-hidden="true" class="hero-light dashboard-hero-light absolute inset-0"></div>
+    <div aria-hidden="true" class="hero-dark dashboard-hero-dark absolute inset-0"></div>
+    <div class="relative max-w-[66%] sm:max-w-xl">
+      <p class="text-sm font-bold text-ink sm:text-base">{{ t('dash.library') }}</p>
+      <h1 class="mt-1 text-[clamp(1.65rem,4.3vw,3.6rem)] leading-tight font-bold italic tracking-tight" style="font-family:Poppins,sans-serif">Comic <span class="text-primary">Inventory</span></h1>
+      <p class="mt-1.5 text-xs font-medium text-ink/85 sm:text-sm">{{ t('hero.sub') }}</p>
+      <div aria-hidden="true" class="mt-3 h-1 w-12 rounded-full bg-primary"></div>
     </div>
   </section>
-  <div class="grid grid-cols-1 gap-4 min-[480px]:grid-cols-2 xl:grid-cols-4">
-    <StatCard tone="primary" :label="t('stat.total')" :value="sum('total')" :unit="t('unit.items')" :sub="split('total')" :change="d?.total_change_pct" :loading="loading" />
-    <StatCard tone="success" :label="t('stat.in')" :value="sum('in_stock')" :unit="t('unit.items')" :sub="split('in_stock')" :change="d?.in_stock_change_pct" :loading="loading" />
-    <StatCard tone="warning" :label="t('stat.low')" :value="sum('low_stock')" :unit="t('unit.items')" :sub="split('low_stock')" :loading="loading" />
-    <StatCard tone="danger" :label="t('stat.out')" :value="sum('out_of_stock')" :unit="t('unit.items')" :sub="split('out_of_stock')" :loading="loading" />
+  <div class="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+    <StatCard v-for="metric in metrics" :key="metric.field" compact :tone="metric.tone" :label="t(metric.label)"
+      :value="books?.[metric.field]" :unit="t('unit.items')" :loading="loading"
+      :to="metric.filter === 'all' ? '/books' : '/books?status=' + metric.filter" />
   </div>
   <Collection kind="books" :limit="5" :paginated="false" @changed="stats.load()" />
   <Collection kind="cards" :limit="5" :paginated="false" @changed="stats.load()" />
 </template>
+
+<style scoped>
+.dashboard-hero { background: #bde0ff; }
+.dashboard-hero-art { object-position: center 78%; }
+.dashboard-hero-light { background: linear-gradient(90deg, #d9edff 0%, #e0f1ffd9 34%, transparent 76%); }
+.dashboard-hero-dark { background: linear-gradient(90deg, #101b34 0%, #101b34d9 34%, #101b3440 80%); }
+@media (width < 640px) {
+  .dashboard-hero-art { object-position: 64% 78%; }
+  .dashboard-hero-light { background: linear-gradient(90deg, #e2f2ff 0%, #e2f2ffd9 49%, transparent 95%); }
+}
+</style>

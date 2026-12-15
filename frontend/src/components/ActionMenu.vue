@@ -1,5 +1,6 @@
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { user } from '@/stores/session.js'
+import { ref, watch } from 'vue'
 import { t } from '@/i18n'
 import Icon from '@/components/Icon.vue'
 
@@ -9,12 +10,20 @@ const open = ref(false)
 const root = ref(null)
 const onDown = (e) => { if (!root.value?.contains(e.target)) open.value = false }
 const onKey = (e) => { if (e.key === 'Escape') open.value = false }
-onMounted(() => { document.addEventListener('mousedown', onDown); document.addEventListener('keydown', onKey) })
-onBeforeUnmount(() => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey) })
+watch(open, (visible, _, onCleanup) => {
+  if (!visible) return
+  document.addEventListener('mousedown', onDown)
+  document.addEventListener('keydown', onKey)
+  onCleanup(() => {
+    document.removeEventListener('mousedown', onDown)
+    document.removeEventListener('keydown', onKey)
+  })
+})
+watch(() => user.value?.role, () => { open.value = false })
 </script>
 
 <template>
-  <div ref="root" class="relative">
+  <div v-if="user?.role === 'admin'" ref="root" class="relative">
     <button type="button" :aria-label="t('book.menu')" aria-haspopup="menu" :aria-expanded="open" class="flex h-9 w-9 items-center justify-center rounded-full text-ink/70 hover:bg-secondary" @click="open = !open">
       <Icon name="dots" />
     </button>

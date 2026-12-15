@@ -1,50 +1,66 @@
-// node scripts/db.js migrate | seed | reset
-//   migrate  apply migrations/*.sql that are not applied yet
-//   seed     load seeds/001_test_data.sql + 002_fill_details.sql (TEST DATA, clears the tables first)
-//   reset    drop schema comic_inventory, then migrate + seed (dev only)
-import { readdirSync, readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { readFileSync } from 'node:fs'
 import pg from 'pg'
+import { databaseConfig } from '../src/database-config.js'
 
-const root = fileURLToPath(new URL('..', import.meta.url))
-const client = new pg.Client({ connectionString: process.env.DATABASE_URL })
-
-// a migration that was already applied by hand (psql -f ...) is recognised by this probe
-const probes = {
-  '001_create_comic_inventory.sql': `SELECT to_regclass('comic_inventory.books') IS NOT NULL AS done`,
-  '002_frontend_support.sql': `SELECT to_regclass('comic_inventory.stock_movements') IS NOT NULL AS done`,
-  '003_issue_details.sql': `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'comic_inventory' AND table_name = 'stock_movements' AND column_name = 'purpose') AS done`,
-  '004_location_capacity.sql': `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'comic_inventory' AND table_name = 'locations' AND column_name = 'capacity') AS done`,
-  '005_card_stock.sql': `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'comic_inventory' AND table_name = 'cards' AND column_name = 'price_thb') AS done`,
+const sql = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8')
+const issueChannelSql = readFileSync(new URL('../migrations/001_issue_channel.sql', import.meta.url), 'utf8')
+const cardCollectionSql = readFileSync(new URL('../migrations/002_card_collection.sql', import.meta.url), 'utf8')
+const staffDirectorySql = readFileSync(new URL('../migrations/003_staff_directory.sql', import.meta.url), 'utf8')
+const cmd = process.argv[2]
+const config = databaseConfig()
+const url = new URL(config.connectionString)
+const localDev = ['127.0.0.1', '[::1]'].includes(url.hostname) && /^\/[a-zA-Z0-9_]+_(dev|test)$/.test(url.pathname)
+if (!['migrate', 'reset'].includes(cmd) || (cmd === 'reset' && (
+  process.env.NODE_ENV !== 'development' || !localDev || process.argv[3] !== '--confirm=' + url.pathname.slice(1)
+))) {
+  console.error('Use db:migrate. Reset requires explicit confirmation and a local development/test database.')
+  process.exit(1)
 }
 
-async function migrate() {
-  await client.query('CREATE TABLE IF NOT EXISTS public.schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())')
-  const applied = new Set((await client.query('SELECT name FROM public.schema_migrations')).rows.map((r) => r.name))
-  for (const file of readdirSync(`${root}migrations`).filter((f) => f.endsWith('.sql')).sort()) {
-    if (applied.has(file)) continue
-    const probe = probes[file] && (await client.query(probes[file])).rows[0].done
-    if (probe) console.log(`= ${file} (already in the database)`)
-    else { await client.query(readFileSync(`${root}migrations/${file}`, 'utf8')); console.log(`+ ${file}`) }
-    await client.query('INSERT INTO public.schema_migrations (name) VALUES ($1)', [file])
+// Baseline v1. Check required columns and named constraints before accepting an existing schema.
+async function checkBaseline(client) {
+  const columns = await client.query(`SELECT table_name, column_name FROM information_schema.columns WHERE table_schema='DB_comic_inventory'`)
+  const actual = new Set(columns.rows.map(r => r.table_name + '.' + r.column_name))
+  for (const [, table, body] of sql.matchAll(/CREATE TABLE "DB_comic_inventory"\."(\w+)" \(([\s\S]*?)\n\);/g)) {
+    for (const [, name] of body.matchAll(/^    (\w+) /gm)) {
+      if (name !== 'CONSTRAINT' && !actual.has(table + '.' + name)) throw new Error('Schema mismatch')
+    }
   }
+  const constraints = await client.query(`SELECT conname FROM pg_constraint WHERE connamespace = '"DB_comic_inventory"'::regnamespace AND convalidated`)
+  const names = new Set(constraints.rows.map(r => r.conname))
+  for (const [, name] of sql.matchAll(/CONSTRAINT (\w+) /g)) {
+    if (!names.has(name)) throw new Error('Schema mismatch')
+  }
+  await client.query('SELECT id, code, zone, floor, status FROM "SD_locations_status" LIMIT 0')
 }
 
-const seed = async () => {
-  for (const f of ['001_test_data.sql', '002_fill_details.sql']) { await client.query(readFileSync(`${root}seeds/${f}`, 'utf8')); console.log('+ seeds/' + f) }
+const client = new pg.Client(config)
+try {
+  await client.connect()
+  await client.query('BEGIN')
+  await client.query("SET LOCAL lock_timeout = '5s'")
+  await client.query('SELECT pg_advisory_xact_lock(7002)')
+  if (cmd === 'reset') {
+    const { rows } = await client.query('SELECT current_database() AS db, inet_server_addr() AS host')
+    if (rows[0].db !== url.pathname.slice(1) || !['127.0.0.1', '::1'].includes(rows[0].host)) throw new Error('Unsafe reset target')
+    await client.query('DROP SCHEMA IF EXISTS "DB_comic_inventory" CASCADE')
+  }
+  const exists = (await client.query("SELECT 1 FROM pg_namespace WHERE nspname='DB_comic_inventory'")).rowCount
+  if (!exists) {
+    await client.query(sql)
+    await client.query('SET LOCAL search_path = "DB_comic_inventory"')
+    await client.query("SET LOCAL lock_timeout = '5s'") // baseline resets lock_timeout
+  }
+  await checkBaseline(client)
+  await client.query(issueChannelSql)
+  await client.query(cardCollectionSql)
+  await client.query(staffDirectorySql)
+  await client.query('COMMIT')
+  console.log(exists ? 'Baseline v1 checked and migrations applied' : 'Baseline v1 and migrations installed')
+} catch (e) {
+  await client.query('ROLLBACK').catch(() => {})
+  console.error('Database migration failed. Check connectivity, locks and schema before retrying.', e.code ?? e.name)
+  process.exitCode = 1
+} finally {
+  await client.end()
 }
-
-const commands = {
-  migrate,
-  seed,
-  async reset() {
-    await client.query('DROP SCHEMA IF EXISTS comic_inventory CASCADE; DROP TABLE IF EXISTS public.schema_migrations')
-    await migrate()
-    await seed()
-  },
-}
-
-const cmd = commands[process.argv[2]]
-if (!cmd) { console.error('usage: node scripts/db.js migrate | seed | reset'); process.exit(1) }
-await client.connect()
-try { await cmd() } catch (e) { console.error(e.message); process.exitCode = 1 } finally { await client.end() }

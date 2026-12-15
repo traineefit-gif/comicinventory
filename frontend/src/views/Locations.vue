@@ -11,6 +11,8 @@ import { useLoader } from '@/composables/useLoader.js'
 import ActionMenu from '@/components/ActionMenu.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import LocationDetail from '@/components/items/LocationDetail.vue'
+import ShelfQrDownload from '@/components/items/ShelfQrDownload.vue'
+import ShelfQrPdfDialog from '@/components/items/ShelfQrPdfDialog.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import Icon from '@/components/Icon.vue'
@@ -38,6 +40,7 @@ const tabCounts = computed(() => { const d = stats.data.value; return d && { all
 const toDelete = ref(null)
 const detail = ref(null)
 const creating = ref(false)
+const qrDialog = ref(false)
 const form = reactive({ code: '', zone: 'มังงะ', floor: '', shelf: '', status: 'empty', capacity: 100 })
 const formError = ref('')
 const saving = ref(false)
@@ -72,7 +75,10 @@ const confirmDelete = async () => { await api.removeLocation(toDelete.value.id);
 <template>
   <div class="mb-4 flex flex-wrap items-center gap-3">
     <h1 class="flex items-center gap-2 text-2xl font-bold"><Icon name="shelf" :size="28" />{{ t('nav.locations') }}</h1>
-    <button type="button" class="btn btn-primary ml-auto" @click="openCreate"><Icon name="plus" :size="18" :sw="2.5" />{{ t('loc.create') }}</button>
+    <div class="ml-auto flex flex-wrap items-center justify-end gap-2">
+      <button type="button" class="btn" @click="qrDialog = true"><Icon name="scan" :size="18" />{{ t('sh.createQr') }}</button>
+      <button type="button" class="btn btn-primary" @click="openCreate"><Icon name="plus" :size="18" :sw="2.5" />{{ t('loc.create') }}</button>
+    </div>
   </div>
   <div class="mb-4 grid grid-cols-1 gap-4 min-[480px]:grid-cols-2 xl:grid-cols-4">
     <StatCard tone="primary" ic="shelf" :label="t('loc.statTotal')" :value="stats.data.value?.total" :unit="unit" :loading="stats.status.value === 'loading'" />
@@ -102,9 +108,11 @@ const confirmDelete = async () => { await api.removeLocation(toDelete.value.id);
             <h3 class="flex items-center gap-2 font-bold"><span class="size-3 shrink-0 rounded-full" :class="LOCATION_STATUS[l.status]?.cls"></span>{{ l.code }}</h3>
             <span class="flex items-center gap-1.5 text-sm text-ink/80"><Icon name="shelf" :size="16" />{{ t('loc.zone') }} : {{ l.zone }}<template v-if="l.floor"> · {{ t('loc.floorLine', { n: l.floor }) }}</template></span>
             <div class="sm:hidden"><LocationBadge :status="l.status" /></div>
+            <div class="sm:hidden"><ShelfQrDownload :code="l.code" /></div>
           </div>
           <div class="hidden sm:block"><LocationBadge :status="l.status" class="!px-3 !py-1.5 !text-sm" /></div>
           <button type="button" class="btn hidden !min-h-9 whitespace-nowrap !px-2 !text-[13px] sm:inline-flex" @click="detail = l">{{ t('action.detail') }}<Icon name="chevronRight" :size="14" /></button>
+          <div class="hidden sm:block"><ShelfQrDownload :code="l.code" /></div>
           <ActionMenu @delete="toDelete = l" />
         </template>
         <template v-else>
@@ -118,8 +126,9 @@ const confirmDelete = async () => { await api.removeLocation(toDelete.value.id);
               <span class="flex items-center gap-1.5 text-sm text-ink/80"><Icon name="shelf" :size="16" />{{ t('loc.zone') }} : {{ l.zone }}<template v-if="l.floor"> · {{ t('loc.floorLine', { n: l.floor }) }}</template></span>
             </div>
           </div>
-          <div class="flex items-center gap-1 px-1.5 pb-1 pt-2">
+          <div class="flex flex-wrap items-center gap-1 px-1.5 pb-1 pt-2">
             <button type="button" class="btn !min-h-9 flex-1 whitespace-nowrap !px-2 !text-[13px]" @click="detail = l">{{ t('action.detail') }}<Icon name="chevronRight" :size="14" /></button>
+            <ShelfQrDownload :code="l.code" />
             <ActionMenu @delete="toDelete = l" />
           </div>
         </template>
@@ -150,6 +159,7 @@ const confirmDelete = async () => { await api.removeLocation(toDelete.value.id);
       </div>
     </form>
   </Modal>
+  <ShelfQrPdfDialog v-if="qrDialog" @close="qrDialog = false" />
   <LocationDetail v-if="detail" :location="detail" @close="detail = null" @changed="list.reload()" />
   <ConfirmDialog v-if="toDelete" :title="t('dialog.deleteTitle')" :body="t('dialog.deleteBody', { name: toDelete.code })" :confirm-label="t('action.confirmDelete')" :on-confirm="confirmDelete" @close="toDelete = null" />
 </template>
