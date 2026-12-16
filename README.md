@@ -129,4 +129,14 @@ npm run build --prefix frontend
 5. เริ่มด้วย **หนึ่ง process** เก็บไฟล์ SQLite ของเซสชันบนดิสก์ถาวรนอกโฟลเดอร์เว็บ โดยเฉพาะเมื่อใช้คอนเทนเนอร์ หากต้องการหลาย replica ให้ใช้ shared store สำหรับเซสชัน กุญแจท้าทายของ Google และ rate limit แล้วตรวจ proxy/IP ก่อน
 6. ตรวจ `GET /api/health` ต้องได้ 200 และ `{"ok":true}` เมื่อฐานและโครงสร้างสำคัญพร้อม ตรวจหน้า login สิทธิ์สองระดับ การออกจากระบบ และการใช้งานจริงบน staging ก่อนเปิดบริการ เตรียม artifact เวอร์ชันก่อนหน้าไว้สำหรับ rollback
 
+### Deploy บน Vercel (เว็บและ API ในโปรเจกต์เดียว)
+
+`vercel.json` ที่ root build หน้าเว็บจาก `frontend` และรัน Express ทั้งก้อนเป็น Vercel Function (`api/index.mjs`) ที่ region `sin1` ใกล้ Supabase Singapore บน Vercel ระบบเก็บเซสชัน nonce ของ Google Sign-In และ rate limit ของการล็อกอินใน PostgreSQL แทนไฟล์ SQLite (`SESSION_STORE=postgres` เป็นค่าตั้งต้นเมื่อมีตัวแปร `VERCEL`)
+
+1. รัน `backend/migrations/005_shared_sessions.sql` บนฐานหนึ่งครั้ง (Supabase SQL Editor) ถ้าใช้บัญชี runtime แยก ให้สิทธิ์ `SELECT, INSERT, UPDATE, DELETE` บนตาราง `SYS_sessions`, `SYS_login_challenges`, `SYS_rate_limits`
+2. ใน Vercel ตั้ง **Root Directory ให้ว่าง** (root ของ repo) ค่า build อ่านจาก `vercel.json`
+3. ตั้ง Environment Variables: `NODE_ENV=production`, `APP_ORIGIN` (โดเมน production ของ Vercel), `DATABASE_URL` (Supabase **Session pooler** ไม่ใช่ direct connection), `GOOGLE_CLIENT_ID` หรือ `AUTH_USERS` และ key เสริมเช่น `GEMINI_API_KEY`
+4. เพิ่มโดเมน Vercel ใน Authorized JavaScript origins ของ Google OAuth client
+5. ตรวจ `https://<โดเมน>/api/health` ต้องได้ `{"ok":true}` Preview deployment จะเรียก API ไม่ได้เพราะ origin ไม่ตรงกับ `APP_ORIGIN`
+
 **การลบหนังสือหรือการ์ดยังคงลบรายการที่เกี่ยวข้องและประวัติตามพฤติกรรมเดิม** ตรวจนโยบายเก็บประวัติและการกู้คืนก่อนให้สิทธิ์ admin

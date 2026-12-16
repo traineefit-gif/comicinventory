@@ -17,6 +17,8 @@ import { router as movements } from './routes/movements.js'
 export const app = express()
 const google = 'https://accounts.google.com/gsi/'
 if (process.env.TRUST_LOOPBACK_PROXY === 'true') app.set('trust proxy', 'loopback')
+// Vercel's edge sets X-Forwarded-For to the client address, one hop in front of the function.
+else if (process.env.VERCEL) app.set('trust proxy', 1)
 app.use(helmet({
   contentSecurityPolicy: { directives: {
     'frame-ancestors': ["'none'"],

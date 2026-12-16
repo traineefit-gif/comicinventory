@@ -4,6 +4,8 @@
 !.env.example
 *.pem
 *.crt
+# Supabase's public root CA (no key material), needed to verify the database on Vercel.
+!backend/supabase-ca.crt
 *.key
 *.p12
 *.pfx
