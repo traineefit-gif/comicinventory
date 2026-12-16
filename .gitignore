@@ -51,3 +51,5 @@ thai_titles*.json
 !backend/migrations/**/*.sql
 !backend/seeds/**/*.sql
 !backend/scripts/*.sql
+# Internal security audit reports (describe weaknesses; keep out of the public repo)
+AUDIT.md
