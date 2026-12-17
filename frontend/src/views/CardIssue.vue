@@ -14,6 +14,7 @@ import { fmtDateTime, num } from '@/utils/format.js'
 import Cover from '@/components/Cover.vue'
 import Icon from '@/components/Icon.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
+import ReceiveStart from '@/components/ReceiveStart.vue'
 
 const NOTE_MAX = 100
 const INP = 'h-11 w-full rounded-xl border border-line bg-surface px-3 text-sm font-medium focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30'
@@ -33,6 +34,25 @@ function pick(c) {
   if (!(c.quantity > 0)) { card.value = null; return say(t('cd.noStock'), 'warn') }
   card.value = c
   Object.assign(form, { qty: 1, price: c.price ?? '', purpose: 'sale', channel: '', note: '' })
+}
+// start screen: a box / pack by its EAN-13, or a search for single cards
+const startScan = computed(() => ({ badge: t('cd.startBox'), title: t('cd.startEanTitle'), icon: 'barcode', placeholder: t('cd.startEanPh'), button: t('cd.startScanBtn'), check: t('rc.check') }))
+const startFind = computed(() => ({ badge: t('cd.startSingle'), title: t('cd.issueSingleTitle'), icon: 'cards', button: t('cd.issueSearchBtn'), placeholder: t('cd.startSearchPh') }))
+let eanCtrl
+async function lookupEan(raw) {
+  const code = String(raw ?? '').replace(/\D/g, '')
+  if (!/^\d{13}$/.test(code)) return say(t('cd.eanInvalid'), 'err')
+  say()
+  eanCtrl?.abort()
+  const current = eanCtrl = new AbortController()
+  try {
+    const r = await api.cardByEan(code, current.signal)
+    if (current.signal.aborted) return
+    if (r.found) pick(r.card)
+    else say(t('cd.eanNotInStock'), 'warn')
+  } catch (error) {
+    if (!current.signal.aborted && error.name !== 'AbortError') say(t('state.errorBody'), 'err')
+  }
 }
 const stepQty = (d) => { form.qty = Math.min(maxQty.value, Math.max(1, (+form.qty || 1) + d)) }
 
@@ -61,7 +81,9 @@ onMounted(loadRecent)
 <template>
   <div>
     <h1 class="flex items-center gap-2 text-2xl font-bold"><Icon name="scan" :size="28" />{{ t('nav.issue') }}</h1>
+    <p class="mt-1 text-sm text-ink/70">{{ t('cd.scanIssueHint') }}</p>
   </div>
+  <ReceiveStart :scan="startScan" :find="startFind" @code="lookupEan" />
   <p v-if="msg.text" role="status" aria-live="polite" class="rounded-xl px-4 py-3 text-sm font-medium" :class="msgClass">{{ msg.text }}</p>
 
   <section v-if="search && state !== 'idle'" class="card p-4">
@@ -77,7 +99,7 @@ onMounted(loadRecent)
           <button type="button" class="btn btn-primary !min-h-9 !px-3 !text-[13px]" @click="pick(c)">{{ t('rc.pick') }}</button>
         </li>
       </ul>
-      <p v-else class="py-4 text-center text-sm text-ink/70">{{ t('rc.noResults') }}</p>
+      <p v-else class="py-4 text-center text-sm text-ink/70">{{ t('cd.noResults') }}</p>
     </template>
   </section>
 

@@ -11,7 +11,7 @@ router.get('/', async (req, res) => {
   res.json(await stockList(req, {
     base: CARDS_BASE,
     search: (p) => `title ILIKE ${p} OR coalesce(subtitle, '') ILIKE ${p} OR array_to_string(categories, ' ') ILIKE ${p} OR card_code ILIKE ${p}
-      OR coalesce(set_code, '') ILIKE ${p} OR coalesce(set_name, '') ILIKE ${p}`,
+      OR coalesce(set_code, '') ILIKE ${p} OR coalesce(set_name, '') ILIKE ${p} OR coalesce(ean13, '') ILIKE ${p}`,
     orders: { latest: 'id DESC', title: 'title, id', quantity: 'quantity ASC NULLS FIRST, id' },
   }))
 })
@@ -26,13 +26,47 @@ function photoBytes(value) {
   return bytes
 }
 
+const PRODUCT_TYPES = ['single', 'box', 'pack']
+const FINISHES = ['normal', 'foil']
+const CONDITIONS = ['NM', 'LP', 'MP', 'HP']
+const EAN13 = /^[0-9]{13}$/
+const oneOf = (value, allowed, message) => {
+  if (value == null || value === '') return null
+  if (!allowed.includes(value)) throw new HttpError(400, message)
+  return value
+}
+
+// a sealed box / pack carries an EAN-13 and how many packs (box) or cards (pack) it holds;
+// a single card carries its finish and condition
+function productFields(value) {
+  const type = oneOf(value.product_type, PRODUCT_TYPES, 'invalid product type') ?? 'single'
+  if (type === 'single') {
+    return { type, ean13: null, unitsPer: null,
+      finish: oneOf(value.finish, FINISHES, 'invalid card finish'), condition: oneOf(value.condition, CONDITIONS, 'invalid card condition') }
+  }
+  const ean13 = text(value.ean13, 13)
+  if (!EAN13.test(ean13)) throw new HttpError(400, 'ean13 must be 13 digits')
+  const units = value.units_per == null || value.units_per === '' ? null : Number(value.units_per)
+  if (units != null && (!Number.isInteger(units) || units < 1 || units > 10000)) throw new HttpError(400, 'invalid units per product')
+  return { type, ean13, unitsPer: units, finish: null, condition: null }
+}
+
+function hpOf(value) {
+  if (value == null || value === '') return null
+  const hp = Number(value)
+  if (!Number.isInteger(hp) || hp < 1 || hp > 99999) throw new HttpError(400, 'invalid card hp')
+  return hp
+}
+
 function collectionFields(value) {
   if (value == null) return null
   if (typeof value !== 'object' || Array.isArray(value)) throw new HttpError(400, 'invalid card collection details')
   return {
+    ...productFields(value),
     nameTh: text(value.name_th, 150) || null, nameEn: text(value.name_en, 150) || null,
     nameJp: text(value.name_jp, 150) || null, category: text(value.category, 64),
-    set: text(value.set_name, 80) || null, number: text(value.card_number, 40) || null,
+    set: text(value.set_name, 80) || null, setCode: text(value.set_code, 40) || null, number: text(value.card_number, 40) || null,
+    hp: hpOf(value.hp), illustrator: text(value.illustrator, 80) || null,
     rarity: text(value.rarity, 48) || null, language: text(value.language, 48) || null, photo: photoBytes(value.photo),
   }
 }
@@ -54,6 +88,17 @@ function assessmentFields(value) {
     highSuggestion: amount(value.suggest_high), note: text(value.note, 500) || null }
 }
 
+// a box / pack by its barcode: { found, card }
+router.get('/ean/:code', async (req, res) => {
+  const code = String(req.params.code ?? '')
+  if (!EAN13.test(code)) throw new HttpError(400, 'ean13 must be 13 digits')
+  const { rows } = await query(`SELECT * FROM (${CARDS_BASE}) x WHERE ean13 = $1`, [code]).catch(error => {
+    if (error.code === '42703') throw new HttpError(503, 'card collection migration required')
+    throw error
+  })
+  res.json({ found: !!rows[0], card: rows[0] ?? null })
+})
+
 router.get('/:id/image', async (req, res) => {
   const { rows } = await query('SELECT photo_jpeg FROM "MD_cards" WHERE id = $1', [toId(req.params.id)])
   if (!rows[0]?.photo_jpeg) throw new HttpError(404, 'card image not found')
@@ -61,7 +106,7 @@ router.get('/:id/image', async (req, res) => {
 })
 
 // ---- receiving: confirm a cart (one transaction, one receipt) ----
-// items: [{ card_id | new_card: { title, subtitle, cover_url }, quantity, cost_price, sell_price, location_id|null }]
+// items: [{ card_id | new_card: { title, subtitle, cover_url, card_set_id, collection: { ...details, product_type, ean13, units_per, finish, condition } }, quantity, cost_price, sell_price, location_id|null }]
 router.post('/receive', async (req, res) => {
   const clean = receiptItems(req.body, 'card', (it) => {
     const id = it.card_id == null ? null : toId(it.card_id)
@@ -81,13 +126,17 @@ router.post('/receive', async (req, res) => {
     for (const it of clean) {
       let id = it.id, oldPrice = null, name = it.title
       const details = it.collection
-      if (!id && details?.category && details.set && details.number && details.language && details.rarity) {
+      if (!id && details?.ean13) { // a box / pack already registered under this barcode
+        id = (await c.query('SELECT id FROM "MD_cards" WHERE ean13 = $1', [details.ean13])).rows[0]?.id ?? null
+      }
+      if (!id && details?.type === 'single' && details.category && (details.set || details.setCode) && details.number && details.language && details.rarity) {
         const { rows } = await c.query(
           `SELECT id FROM "MD_cards" WHERE lower(title) = lower($1) AND EXISTS
              (SELECT 1 FROM unnest(categories) AS cat WHERE lower(cat) = lower($2))
-             AND lower(set_name) = lower($3) AND lower(card_number) = lower($4) AND lower(language) = lower($5)
-             AND lower(rarity) = lower($6) LIMIT 2`,
-          [name, details.category, details.set, details.number, details.language, details.rarity])
+             AND lower(coalesce(set_name, '')) = lower($3) AND lower(coalesce(set_code, '')) = lower($9) AND lower(card_number) = lower($4) AND lower(language) = lower($5)
+             AND lower(rarity) = lower($6) AND product_type = 'single'
+             AND finish IS NOT DISTINCT FROM $7 AND card_condition IS NOT DISTINCT FROM $8 LIMIT 2`,
+          [name, details.category, details.set ?? '', details.number, details.language, details.rarity, details.finish, details.condition, details.setCode ?? ''])
         if (rows.length > 1) throw new HttpError(409, 'multiple matching cards')
         id = rows[0]?.id ?? null
       }
@@ -99,10 +148,13 @@ router.post('/receive', async (req, res) => {
       } else if (details) {
         id = (await c.query(
           `INSERT INTO "MD_cards" (title, subtitle, categories, cover_url, quantity_on_hand, name_th, name_en, name_jp,
-             set_name, card_number, rarity, language, photo_jpeg)
-           VALUES ($1, $2, $3, $4, 0, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
+             set_name, card_number, rarity, language, photo_jpeg, product_type, ean13, units_per, finish, card_condition,
+             set_code, hp, illustrator)
+           VALUES ($1, $2, $3, $4, 0, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20) RETURNING id`,
           [name, it.subtitle, details.category ? [details.category] : [], it.cover, details.nameTh, details.nameEn,
-            details.nameJp, details.set, details.number, details.rarity, details.language, details.photo])).rows[0].id
+            details.nameJp, details.set, details.number, details.rarity, details.language, details.photo,
+            details.type, details.ean13, details.unitsPer, details.finish, details.condition,
+            details.setCode, details.hp, details.illustrator])).rows[0].id
         if (details.photo && !it.cover) await c.query('UPDATE "MD_cards" SET cover_url = $1 WHERE id = $2', ['/api/cards/' + id + '/image', id])
         if (it.setId) await c.query('UPDATE "MD_cards" SET card_set_id = $1 WHERE id = $2', [it.setId, id])
         newCards++

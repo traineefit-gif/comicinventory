@@ -22,7 +22,7 @@ const ACTIVITY = {
   shelve: { key: 'mv.shelve', cls: 'bg-warning', ic: 'shelf' },
 }
 const PERIODS = [7, 30, 90]
-const LIMIT = 6
+const LIMIT = 20
 const isOutgoing = (m) => m.activity === 'issue' || m.quantity < 0
 
 const days = ref(30)

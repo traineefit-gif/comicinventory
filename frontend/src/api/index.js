@@ -26,6 +26,7 @@ export const api = {
   cardExchangeRates: (signal) => request('/card-prices/exchange-rates', { signal }),
   searchCardPrices: (card, signal, options = {}) => request('/card-prices/search', { method: 'POST', body: JSON.stringify({ ...card, ...options }), signal }),
   identifyCardPhoto: (data, signal) => request('/card-prices/identify-photo', { method: 'POST', body: JSON.stringify({ data }), signal }),
+  identifyEan: (ean, kind, signal) => request('/card-prices/identify-ean', { method: 'POST', body: JSON.stringify({ ean, kind }), signal }),
   generateCardDetails: (card, signal) => request('/card-prices/draft', { method: 'POST', body: JSON.stringify(card), signal }),
   shelveBooks: (body) => request('/books/shelve', { method: 'POST', body: JSON.stringify(body) }),
   session: () => request('/session'),
@@ -89,6 +90,7 @@ export const api = {
   // again = search again (AI + web) with an optional hint typed by the user
   lookupIsbn: (isbn, signal, again = null) => request('/books/lookup?isbn=' + encodeURIComponent(isbn) + (again ? '&refresh=1&q=' + encodeURIComponent(again.hint ?? '') : ''), { signal }),
   receiveCard: (body) => request('/cards/receive', { method: 'POST', body: JSON.stringify(body) }),
+  cardByEan: (code, signal) => request('/cards/ean/' + encodeURIComponent(code), { signal }),
   issueCard: (body) => request('/cards/issue', { method: 'POST', body: JSON.stringify(body) }),
   recentCardIssues: (limit, signal) => request('/cards/issues/recent?limit=' + limit, { signal }),
   updateLocation: (id, body) => request('/locations/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify(body) }),

@@ -11,6 +11,7 @@ export const paths = {
   moon: 'M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z',
   shelf: 'M3 4h18M3 12h18M3 20h18M6 4v8M12 12v8M17 4v8',
   history: 'M3 12a9 9 0 109-9 9 9 0 00-6.4 2.6L3 8M3 3v5h5M12 7v5l3 2',
+  barcode: 'M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3M8 8v8M10.500 8v8M13 8v8M16 8v8',
   scan: 'M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3M9 10h6M9 14h6',
   plus: 'M12 5v14M5 12h14',
   minus: 'M5 12h14',

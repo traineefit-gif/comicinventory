@@ -54,7 +54,7 @@ router.get('/summary', async (req, res) => {
 })
 
 router.get('/', async (req, res) => {
-  const { limit, offset } = paging(req.query, 6, 1000)
+  const { limit, offset } = paging(req.query, 20, 1000)
   const where = []
   const params = []
   const add = (sql, v) => { params.push(v); where.push(sql.replace('?', `$${params.length}`)) }

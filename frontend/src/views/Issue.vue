@@ -16,7 +16,7 @@ import { useItemSearch } from '@/composables/useItemSearch.js'
 import Cover from '@/components/Cover.vue'
 import Icon from '@/components/Icon.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
-import ScanStart from '@/components/ScanStart.vue'
+import ReceiveStart from '@/components/ReceiveStart.vue'
 
 const MAX_QTY = 9999
 const NOTE_MAX = 100
@@ -97,6 +97,7 @@ async function confirm() {
 const { data: recent, status: recentStatus, load: loadRecent } = useLoader(signal =>
   api.recentIssues(5, signal))
 
+const startScan = computed(() => ({ badge: 'ISBN', title: t('rc.startIsbnTitle'), icon: 'barcode', placeholder: t('rc.typeIsbnPh'), button: t('rc.startScanBook'), check: t('rc.check'), cameraMode: 'book' }))
 onMounted(loadRecent)
 onBeforeUnmount(() => lookupCtrl?.abort())
 </script>
@@ -109,7 +110,7 @@ onBeforeUnmount(() => lookupCtrl?.abort())
       <p class="mt-1 text-sm text-ink/70">{{ t('is.subtitle') }}</p>
     </div>
   </div>
-  <ScanStart @code="scan" />
+  <ReceiveStart :scan="startScan" @code="scan" />
   <p v-if="msg.text" role="status" aria-live="polite" class="rounded-xl px-4 py-3 text-sm font-medium" :class="msgClass">{{ msg.text }}</p>
 
   <section v-if="search && foundState !== 'idle'" class="card p-4">

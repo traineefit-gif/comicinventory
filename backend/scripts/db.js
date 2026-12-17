@@ -9,6 +9,8 @@ const staffDirectorySql = readFileSync(new URL('../migrations/003_staff_director
 const bookMetadataSql = readFileSync(new URL('../migrations/004_book_metadata.sql', import.meta.url), 'utf8')
 const sharedSessionsSql = readFileSync(new URL('../migrations/005_shared_sessions.sql', import.meta.url), 'utf8')
 const cardSetsSql = readFileSync(new URL('../migrations/006_card_sets.sql', import.meta.url), 'utf8')
+const cardProductsSql = readFileSync(new URL('../migrations/007_card_products.sql', import.meta.url), 'utf8')
+const cardIdentitySql = readFileSync(new URL('../migrations/008_card_identity.sql', import.meta.url), 'utf8')
 const cmd = process.argv[2]
 const config = databaseConfig()
 const url = new URL(config.connectionString)
@@ -61,6 +63,8 @@ try {
   await client.query(bookMetadataSql)
   await client.query(sharedSessionsSql)
   await client.query(cardSetsSql)
+  await client.query(cardProductsSql)
+  await client.query(cardIdentitySql)
   await client.query('COMMIT')
   console.log(exists ? 'Baseline v1 checked and migrations applied' : 'Baseline v1 and migrations installed')
 } catch (e) {

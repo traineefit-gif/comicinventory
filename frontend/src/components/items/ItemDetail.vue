@@ -146,7 +146,15 @@ const coverSrc = computed(() => (ed.on ? ed.f.cover_url?.trim() || null : props.
       <dl v-else class="mt-3 divide-y divide-line/60">
         <div v-if="item.isbn" :class="ROW"><dt :class="LABEL"><Icon name="book" :size="18" />{{ t('detail.isbn') }}</dt><dd :class="VALUE"><span class="tabular-nums">{{ item.isbn }}</span><button type="button" class="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-surface text-ink/60 shadow-sm hover:text-primary" :title="copied ? t('detail.copied') : t('detail.copy')" :aria-label="t('detail.copy')" @click="copyIsbn"><Icon :name="copied ? 'check' : 'copy'" :size="14" /></button></dd></div>
         <div v-if="kind === 'books'" :class="ROW"><dt :class="LABEL"><Icon name="bookmark" :size="18" />{{ t('detail.title') }}</dt><dd :class="VALUE">{{ title }}</dd></div>
-        <div v-if="kind === 'cards' && item.set_code" :class="ROW"><dt :class="LABEL"><Icon name="layers" :size="18" />{{ t('cs.pick') }}</dt><dd :class="VALUE">{{ [item.set_game, item.set_code, item.set_name].filter(Boolean).join(' · ') }}</dd></div>
+        <div v-if="kind === 'cards' && (item.set_code || item.set_name)" :class="ROW"><dt :class="LABEL"><Icon name="layers" :size="18" />{{ t('cs.pick') }}</dt><dd :class="VALUE">{{ [item.set_game, item.set_code, item.set_name].filter(Boolean).join(' · ') }}</dd></div>
+        <template v-if="kind === 'cards'">
+          <div v-for="[field, label, value] in [
+            ['ean13', 'EAN-13', item.ean13], ['card_number', t('cp.number'), item.card_number], ['rarity', t('cp.rarity'), item.rarity],
+            ['language', t('cp.language'), item.language], ['hp', 'HP', item.hp], ['illustrator', t('cd.illustrator'), item.illustrator],
+            ['finish', t('cd.finish'), item.finish === 'foil' ? 'Foil' : item.finish === 'normal' ? 'Normal' : ''], ['card_condition', t('cd.condition'), item.card_condition],
+            ['units_per', t(item.product_type === 'box' ? 'cd.packsPerBox' : 'cd.cardsPerPack'), item.product_type !== 'single' && item.units_per],
+          ].filter(row => row[2])" :key="field" :class="ROW"><dt :class="LABEL"><Icon name="info" :size="18" />{{ label }}</dt><dd :class="VALUE">{{ value }}</dd></div>
+        </template>
         <div v-if="author" :class="ROW"><dt :class="LABEL"><Icon name="user" :size="18" />{{ t('detail.author') }}</dt><dd :class="VALUE">{{ author }}</dd></div>
         <div v-if="item.publisher" :class="ROW"><dt :class="LABEL"><Icon name="building" :size="18" />{{ t('detail.publisher') }}</dt><dd :class="VALUE">{{ item.publisher }}</dd></div>
         <div v-if="kind === 'books' && item.volume_label" :class="ROW"><dt :class="LABEL"><Icon name="list" :size="18" />{{ t('rc.fVolume') }}</dt><dd :class="VALUE">{{ item.volume_label }}</dd></div>

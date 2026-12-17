@@ -14,7 +14,7 @@ import { useItemSearch } from '@/composables/useItemSearch.js'
 import Cover from '@/components/Cover.vue'
 import Icon from '@/components/Icon.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
-import ScanStart from '@/components/ScanStart.vue'
+import ReceiveStart from '@/components/ReceiveStart.vue'
 import { STOCK_STATUS } from '@/utils/stockStatus.js'
 
 const LANGS = [['jp', '日本語', 'ja'], ['en', 'English', 'en'], ['th', 'ไทย', 'th']]
@@ -43,6 +43,8 @@ const aiError = ref('')
 const hint = ref('')
 const researching = ref(false)
 
+// a new book (typed by hand, or an ISBN that isn't in stock yet) opens as a floating card; a book already in stock stays inline
+const entryFloats = computed(() => cur.value?.status === 'ready' && !cur.value.found)
 const active = computed(() => !!(cur.value || cart.value.length))
 const entryTitle = computed(() => cur.value?.found ? localized(cur.value.book, 'title') : localized(form, 'title') || cur.value?.draft?.title_raw || '')
 const entryVolume = computed(() => cur.value?.found ? cur.value.book.volume_label || cur.value.book.volume : form.volume)
@@ -198,6 +200,10 @@ function printStickers() {
   window.print()
 }
 
+// ---------- start screen ----------
+const startScan = computed(() => ({ badge: 'ISBN', title: t('rc.startIsbnTitle'), icon: 'barcode', placeholder: t('rc.typeIsbnPh'), button: t('rc.startScanBook'), check: t('rc.check'), cameraMode: 'book' }))
+const startFind = computed(() => ({ badge: t('rc.startManualBadge'), title: t('rc.manualBtn'), icon: 'pencil', button: t('rc.manualBtn'), search: false }))
+
 // ---------- search results ----------
 const { found, state: foundState } = useItemSearch('books')
 function choose(b) { // a book with no ISBN is opened by id
@@ -235,10 +241,9 @@ onBeforeUnmount(() => {
       <h1 class="text-2xl font-bold">{{ t('nav.receive') }}</h1>
       <p class="mt-1 text-sm text-ink/70">{{ t('rc.subtitle') }}</p>
     </div>
-    <button type="button" class="btn gap-2 !rounded-full shadow-sm" @click="addManually"><Icon name="plus" :size="16" :sw="2.5" class="text-primary" />{{ t('rc.manualBtn') }}</button>
   </div>
 
-  <ScanStart @code="scan" />
+  <ReceiveStart :scan="startScan" :find="startFind" @code="scan" @find="addManually" />
   <p v-if="msg.text" role="status" aria-live="polite" class="rounded-xl px-4 py-3 text-sm font-medium" :class="msgClass">{{ msg.text }}</p>
 
   <div v-if="result" class="card space-y-3 border-2 border-success/40 p-5" role="status">
@@ -259,7 +264,9 @@ onBeforeUnmount(() => {
         <div class="flex-1 space-y-2"><div class="skeleton h-5 w-2/3"></div><div class="skeleton h-4 w-1/3"></div></div>
         <span class="text-sm text-ink/70">{{ t('rc.searching') }}</span>
       </div>
-      <form v-else-if="cur" ref="entryEl" novalidate class="receive-entry" @submit.prevent="addToCart">
+      <Teleport v-else-if="cur" to="body" :disabled="!entryFloats">
+      <div :class="entryFloats ? 'entry-modal modal-root' : ''" @keydown.esc="entryFloats && (cur = null)">
+      <form ref="entryEl" novalidate class="receive-entry" :role="entryFloats ? 'dialog' : null" :aria-modal="entryFloats ? 'true' : null" @submit.prevent="addToCart">
         <header class="entry-hero">
           <Cover :src="cur.found ? cur.book.cover_url : form.cover_url.trim() || null" :title="entryTitle" :volume="entryVolume" class="entry-cover" />
           <div class="min-w-0 space-y-2">
@@ -365,6 +372,8 @@ onBeforeUnmount(() => {
           <button type="submit" class="btn btn-primary"><Icon name="plus" :size="16" :sw="2.5" />{{ t('rc.addCart') }}</button>
         </div>
       </form>
+      </div>
+      </Teleport>
 
       <!-- cart rows -->
       <ul v-if="cart.length" class="space-y-3">
