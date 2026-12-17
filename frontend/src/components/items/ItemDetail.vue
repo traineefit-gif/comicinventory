@@ -149,7 +149,7 @@ const coverSrc = computed(() => (ed.on ? ed.f.cover_url?.trim() || null : props.
         <div v-if="kind === 'cards' && (item.set_code || item.set_name)" :class="ROW"><dt :class="LABEL"><Icon name="layers" :size="18" />{{ t('cs.pick') }}</dt><dd :class="VALUE">{{ [item.set_game, item.set_code, item.set_name].filter(Boolean).join(' · ') }}</dd></div>
         <template v-if="kind === 'cards'">
           <div v-for="[field, label, value] in [
-            ['ean13', 'EAN-13', item.ean13], ['card_number', t('cp.number'), item.card_number], ['rarity', t('cp.rarity'), item.rarity],
+            ['ean13', 'EAN-13', item.ean13], ['product_code', t('cd.productCode'), item.product_code], ['card_number', t('cp.number'), item.card_number], ['rarity', t('cp.rarity'), item.rarity],
             ['language', t('cp.language'), item.language], ['hp', 'HP', item.hp], ['illustrator', t('cd.illustrator'), item.illustrator],
             ['finish', t('cd.finish'), item.finish === 'foil' ? 'Foil' : item.finish === 'normal' ? 'Normal' : ''], ['card_condition', t('cd.condition'), item.card_condition],
             ['units_per', t(item.product_type === 'box' ? 'cd.packsPerBox' : 'cd.cardsPerPack'), item.product_type !== 'single' && item.units_per],

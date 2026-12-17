@@ -527,7 +527,8 @@ export async function identifyCardPhoto(body) {
 const sealedGames = ['Pokémon', 'One Piece', 'Yu-Gi-Oh!', 'Cardfight!! Vanguard', 'Weiss Schwarz', 'Union Arena', 'Dragon Ball', 'Digimon', 'Other']
 const sealedFields = [
   'Return ONLY a JSON object with: kind ("box" for a booster box / display, "pack" for a single booster pack, or "" if unclear),',
-  'name (the product name as sold, e.g. "Pokémon TCG Mega Evolution Booster Box (Japanese)"), game (exactly one of ' + JSON.stringify(sealedGames) + ' or ""),',
+  'name (the product own name only, without game, product type or language, e.g. "Aura Seeker"), game (exactly one of ' + JSON.stringify(sealedGames) + ' or ""),',
+  'productCode (the code printed on the box / pack such as "MEGA M7", or ""),',
   'setName (the expansion name, with its set code if known), setCode (only the printed set code such as "M1L" or "OP-09", or ""),',
   'unitsPer (packs per box when kind is box, cards per pack when kind is pack, as a number, or null), language (English name of the card language, e.g. "Japanese").',
   'Use "" or null for anything the pages do not state. Do not guess and do not include prices.',
@@ -567,6 +568,7 @@ function sealedResult(found, sources, kind) {
     game: sealedGames.includes(found.game) ? found.game : '',
     setName: excerpt(found.setName, 80),
     setCode: excerpt(found.setCode, 40),
+    productCode: excerpt(found.productCode, 40),
     unitsPer: found.unitsPer != null && Number.isInteger(units) && units >= 1 && units <= 10000 ? units : null,
     language: excerpt(found.language, 48),
   }

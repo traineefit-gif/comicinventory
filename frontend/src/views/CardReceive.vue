@@ -34,11 +34,9 @@ const busy = ref(false)
 const result = ref(null)
 const msg = reactive({ text: '', tone: 'ok' })
 const emptyCollection = () => ({ name_th: '', name_en: '', name_jp: '', category: '', set_name: '', set_code: '', card_number: '', rarity: '', language: '', hp: '', illustrator: '', photo: null,
-  ean13: '', units_per: '', finish: 'normal', condition: 'NM' })
+  ean13: '', units_per: '', product_code: '' })
 // kind: single = one card (no cost kept), box = booster box, pack = booster pack (both found by EAN-13)
 const form = reactive({ kind: 'single', name: '', subtitle: '', cover_url: '', qty: 1, cost: 0, price: '', shelf: '', collection: emptyCollection(), assessment: null, card_set_id: '' })
-const DEFAULT_NAME = { box: 'Booster Box', pack: 'Booster Pack' }
-const CONDITIONS = [['NM', 'Near Mint'], ['LP', 'Lightly Played'], ['MP', 'Moderately Played'], ['HP', 'Heavily Played']]
 const EAN_RE = /^\d{13}$/
 const kindOf = (c) => c?.product_type ?? 'single'
 const isSingle = computed(() => (card.value ? kindOf(card.value) : form.kind) === 'single')
@@ -100,10 +98,9 @@ async function fillFromEan() {
     if (!available) return say(t('cd.aiUnavailable'), 'warn')
     if (!product) return say(t('cd.eanNotFoundWeb'), 'warn')
     const c = form.collection
-    if (product.name && (!form.name.trim() || Object.values(DEFAULT_NAME).includes(form.name.trim()))) form.name = product.name
-    if (product.game && !c.category.trim()) c.category = product.game
-    if (product.setName && !c.set_name.trim()) c.set_name = product.setName
+    if (product.name && !form.name.trim()) form.name = product.name
     if (product.setCode && !c.set_code.trim()) c.set_code = product.setCode
+    if (product.productCode && !c.product_code.trim()) c.product_code = product.productCode
     if (product.unitsPer && !String(c.units_per).trim()) c.units_per = product.unitsPer
     if (product.language && !c.language.trim()) c.language = product.language
     say(t('cd.eanFilled', { sources: (sources ?? []).join(', ') || '–' }), 'ok')
@@ -127,25 +124,24 @@ function openNew(kind, preset = {}) {
   nextTick(() => receiveForm.value?.querySelector('[data-autofocus]')?.focus())
 }
 function setKind(kind) {
-  if (!form.name.trim() || Object.values(DEFAULT_NAME).includes(form.name.trim())) form.name = DEFAULT_NAME[kind]
   form.kind = kind
 }
 
 function resetDraft(kind = 'single') {
   card.value = null
-  Object.assign(form, { kind, name: DEFAULT_NAME[kind] ?? '', subtitle: '', cover_url: '', qty: 1, cost: 0, price: '', shelf: '', collection: emptyCollection(), assessment: null, card_set_id: presetSet })
+  Object.assign(form, { kind, name: '', subtitle: '', cover_url: '', qty: 1, cost: 0, price: '', shelf: '', collection: emptyCollection(), assessment: null, card_set_id: presetSet })
   onCardSet()
 }
 const titleKey = value => value.trim().toLowerCase()
-const collectionIdentity = entry => [entry.product_type, entry.ean13, entry.category, entry.set_name, entry.set_code, entry.card_number, entry.rarity, entry.language, entry.finish, entry.condition]
+const collectionIdentity = entry => [entry.product_type, entry.ean13, entry.product_code, entry.category, entry.set_name, entry.set_code, entry.card_number, entry.rarity, entry.language]
   .map(value => titleKey(String(value ?? ''))).join('|')
-// the line under a product's name: card number · set · rarity · language · finish · condition, or set · packs per box · language · EAN
+// the line under a product's name: card number · set · rarity · language, or set · packs per box · language · EAN
 function describe(kind, c) {
   if (kind === 'single') {
-    return [c.card_number, c.set_code || c.set_name, c.rarity, c.language, c.finish === 'foil' ? 'Foil' : '', c.condition].filter(Boolean).join(' · ')
+    return [c.card_number, c.set_code || c.set_name, c.rarity, c.language].filter(Boolean).join(' · ')
   }
   const units = c.units_per ? t(kind === 'box' ? 'cd.unitsPerBox' : 'cd.unitsPerPack', { n: c.units_per }) : ''
-  return [t(kind === 'box' ? 'cd.kindBox' : 'cd.kindPack'), [c.set_code, c.set_name].filter(Boolean).join(' '), units, c.language, c.ean13 && 'EAN ' + c.ean13].filter(Boolean).join(' · ')
+  return [t(kind === 'box' ? 'cd.kindBox' : 'cd.kindPack'), c.product_code || c.set_code, units, c.language, c.ean13 && 'EAN ' + c.ean13].filter(Boolean).join(' · ')
 }
 function cardQuery() {
   const collection = form.collection
@@ -286,8 +282,10 @@ function addToCart() {
     cart.value.unshift({ ...base, cardId: c.id, title, subtitle: c.subtitle, cover_url: c.cover_url, oldPrice: c.price ?? null, stock: c.quantity ?? 0, isNew: false, nc: null })
   } else {
     const single = form.kind === 'single'
-    const collection = { ...form.collection, product_type: form.kind, ean13: single ? '' : form.collection.ean13.trim(),
-      units_per: single ? '' : form.collection.units_per, hp: single ? String(form.collection.hp ?? '').trim() : '', illustrator: single ? form.collection.illustrator.trim() : '', finish: single ? form.collection.finish : '', condition: single ? form.collection.condition : '' }
+    const sealed = single ? {} : { category: '', set_name: '', card_number: '', rarity: '', name_th: '', name_en: '', name_jp: '', photo: null }
+    const collection = { ...form.collection, ...sealed, product_type: form.kind, ean13: single ? '' : form.collection.ean13.trim(),
+      product_code: single ? '' : form.collection.product_code.trim(),
+      units_per: single ? '' : form.collection.units_per, hp: single ? String(form.collection.hp ?? '').trim() : '', illustrator: single ? form.collection.illustrator.trim() : '' }
     const subtitle = describe(form.kind, collection).slice(0, 150)
     const dup = cart.value.find(i => i.isNew && titleKey(i.title) === titleKey(title) &&
       titleKey(i.subtitle) === titleKey(subtitle) && collectionIdentity(i.nc.collection) === collectionIdentity(collection))
@@ -414,34 +412,38 @@ onBeforeUnmount(() => { ctrl?.abort(); cancelAnalysis() })
               </button>
             </div>
           </template>
-          <div class="grid gap-3 sm:grid-cols-2">
-            <label class="block text-sm font-medium">{{ t(isSingle ? 'cd.name' : 'cd.productName') }} <span class="text-danger">*</span><input v-model="form.name" maxlength="150" data-autofocus :class="[INP, 'mt-1.5']"></label>
-            <label class="block text-sm font-medium">{{ t('cp.game') }}<input v-model="form.collection.category" maxlength="64" placeholder="Pokémon TCG" :class="[INP, 'mt-1.5']"></label>
-          </div>
-          <div class="grid gap-3 sm:grid-cols-2">
-            <label class="block text-sm font-medium">{{ t('cd.setName') }}<input v-model="form.collection.set_name" maxlength="80" :placeholder="isSingle ? 'Violet ex' : 'Mega Evolution'" :class="[INP, 'mt-1.5']"></label>
-            <label class="block text-sm font-medium">{{ t('cd.setCode') }}<input v-model="form.collection.set_code" maxlength="40" :placeholder="isSingle ? 'SV1V' : 'M7'" :class="[INP, 'mt-1.5']"></label>
-          </div>
-          <div v-if="!isSingle" class="grid gap-3 sm:grid-cols-3">
-            <label class="block text-sm font-medium">EAN-13 <span class="text-danger">*</span><input v-model="form.collection.ean13" inputmode="numeric" maxlength="13" autocomplete="off" :class="[INP, 'mt-1.5']"></label>
-            <label class="block text-sm font-medium">{{ t(form.kind === 'box' ? 'cd.packsPerBox' : 'cd.cardsPerPack') }}<input v-model="form.collection.units_per" type="number" min="1" max="10000" inputmode="numeric" :placeholder="form.kind === 'box' ? '30' : '5'" :class="[INP, 'mt-1.5']"></label>
-            <label class="block text-sm font-medium">{{ t('cp.language') }}<input v-model="form.collection.language" maxlength="48" :class="[INP, 'mt-1.5']"></label>
-          </div>
+          <!-- box / pack: product name, product code, EAN-13, set code, packs per box or cards per pack, language -->
+          <template v-if="!isSingle">
+            <div class="grid gap-3 sm:grid-cols-2">
+              <label class="block text-sm font-medium">{{ t('cd.productName') }} <span class="text-danger">*</span><input v-model="form.name" maxlength="150" data-autofocus placeholder="Aura Seeker" :class="[INP, 'mt-1.5']"></label>
+              <label class="block text-sm font-medium">{{ t('cd.productCode') }}<input v-model="form.collection.product_code" maxlength="40" placeholder="MEGA M7" :class="[INP, 'mt-1.5']"></label>
+            </div>
+            <div class="grid gap-3 sm:grid-cols-2">
+              <label class="block text-sm font-medium">EAN-13 <span class="text-danger">*</span><input v-model="form.collection.ean13" inputmode="numeric" maxlength="13" autocomplete="off" :class="[INP, 'mt-1.5']"></label>
+              <label class="block text-sm font-medium">{{ t('cd.setCode') }}<input v-model="form.collection.set_code" maxlength="40" placeholder="M7" :class="[INP, 'mt-1.5']"></label>
+            </div>
+            <div class="grid gap-3 sm:grid-cols-2">
+              <label class="block text-sm font-medium">{{ t(form.kind === 'box' ? 'cd.packsPerBox' : 'cd.cardsPerPack') }}<input v-model="form.collection.units_per" type="number" min="1" max="10000" inputmode="numeric" :placeholder="form.kind === 'box' ? '30' : '5'" :class="[INP, 'mt-1.5']"></label>
+              <label class="block text-sm font-medium">{{ t('cp.language') }}<input v-model="form.collection.language" maxlength="48" placeholder="Japanese" :class="[INP, 'mt-1.5']"></label>
+            </div>
+          </template>
           <template v-else>
+            <div class="grid gap-3 sm:grid-cols-2">
+              <label class="block text-sm font-medium">{{ t('cd.name') }} <span class="text-danger">*</span><input v-model="form.name" maxlength="150" data-autofocus :class="[INP, 'mt-1.5']"></label>
+              <label class="block text-sm font-medium">{{ t('cp.game') }}<input v-model="form.collection.category" maxlength="64" placeholder="Pokémon TCG" :class="[INP, 'mt-1.5']"></label>
+            </div>
+            <div class="grid gap-3 sm:grid-cols-2">
+              <label class="block text-sm font-medium">{{ t('cd.setName') }}<input v-model="form.collection.set_name" maxlength="80" placeholder="Violet ex" :class="[INP, 'mt-1.5']"></label>
+              <label class="block text-sm font-medium">{{ t('cd.setCode') }}<input v-model="form.collection.set_code" maxlength="40" placeholder="SV1V" :class="[INP, 'mt-1.5']"></label>
+            </div>
             <div class="grid gap-3 sm:grid-cols-3">
               <label class="block text-sm font-medium">{{ t('cp.number') }}<input v-model="form.collection.card_number" maxlength="40" placeholder="028/078" :class="[INP, 'mt-1.5']"></label>
               <label class="block text-sm font-medium">{{ t('cp.rarity') }}<input v-model="form.collection.rarity" maxlength="48" placeholder="RR" :class="[INP, 'mt-1.5']"></label>
               <label class="block text-sm font-medium">{{ t('cp.language') }}<input v-model="form.collection.language" maxlength="48" placeholder="Japanese" :class="[INP, 'mt-1.5']"></label>
             </div>
-            <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div class="grid gap-3 sm:grid-cols-2">
               <label class="block text-sm font-medium">HP<input v-model="form.collection.hp" type="number" min="1" max="99999" inputmode="numeric" placeholder="330" :class="[INP, 'mt-1.5']"></label>
               <label class="block text-sm font-medium">{{ t('cd.illustrator') }}<input v-model="form.collection.illustrator" maxlength="80" placeholder="hncl" :class="[INP, 'mt-1.5']"></label>
-              <label class="block text-sm font-medium">{{ t('cd.finish') }}
-                <select v-model="form.collection.finish" :class="[INP, 'mt-1.5']"><option value="normal">Normal</option><option value="foil">Foil</option></select>
-              </label>
-              <label class="block text-sm font-medium">{{ t('cd.condition') }}
-                <select v-model="form.collection.condition" :class="[INP, 'mt-1.5']"><option v-for="[code, label] in CONDITIONS" :key="code" :value="code">{{ code }} · {{ label }}</option></select>
-              </label>
             </div>
             <div v-if="form.collection.photo" class="flex items-center gap-3">
               <Cover :src="'data:image/jpeg;base64,' + form.collection.photo" :title="form.name" kind="cards" class="h-20 w-14 rounded-lg" />

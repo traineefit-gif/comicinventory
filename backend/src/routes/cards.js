@@ -11,7 +11,7 @@ router.get('/', async (req, res) => {
   res.json(await stockList(req, {
     base: CARDS_BASE,
     search: (p) => `title ILIKE ${p} OR coalesce(subtitle, '') ILIKE ${p} OR array_to_string(categories, ' ') ILIKE ${p} OR card_code ILIKE ${p}
-      OR coalesce(set_code, '') ILIKE ${p} OR coalesce(set_name, '') ILIKE ${p} OR coalesce(ean13, '') ILIKE ${p}`,
+      OR coalesce(set_code, '') ILIKE ${p} OR coalesce(set_name, '') ILIKE ${p} OR coalesce(ean13, '') ILIKE ${p} OR coalesce(product_code, '') ILIKE ${p}`,
     orders: { latest: 'id DESC', title: 'title, id', quantity: 'quantity ASC NULLS FIRST, id' },
   }))
 })
@@ -41,14 +41,14 @@ const oneOf = (value, allowed, message) => {
 function productFields(value) {
   const type = oneOf(value.product_type, PRODUCT_TYPES, 'invalid product type') ?? 'single'
   if (type === 'single') {
-    return { type, ean13: null, unitsPer: null,
+    return { type, ean13: null, unitsPer: null, productCode: null,
       finish: oneOf(value.finish, FINISHES, 'invalid card finish'), condition: oneOf(value.condition, CONDITIONS, 'invalid card condition') }
   }
   const ean13 = text(value.ean13, 13)
   if (!EAN13.test(ean13)) throw new HttpError(400, 'ean13 must be 13 digits')
   const units = value.units_per == null || value.units_per === '' ? null : Number(value.units_per)
   if (units != null && (!Number.isInteger(units) || units < 1 || units > 10000)) throw new HttpError(400, 'invalid units per product')
-  return { type, ean13, unitsPer: units, finish: null, condition: null }
+  return { type, ean13, unitsPer: units, productCode: text(value.product_code, 40) || null, finish: null, condition: null }
 }
 
 function hpOf(value) {
@@ -149,12 +149,12 @@ router.post('/receive', async (req, res) => {
         id = (await c.query(
           `INSERT INTO "MD_cards" (title, subtitle, categories, cover_url, quantity_on_hand, name_th, name_en, name_jp,
              set_name, card_number, rarity, language, photo_jpeg, product_type, ean13, units_per, finish, card_condition,
-             set_code, hp, illustrator)
-           VALUES ($1, $2, $3, $4, 0, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20) RETURNING id`,
+             set_code, hp, illustrator, product_code)
+           VALUES ($1, $2, $3, $4, 0, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21) RETURNING id`,
           [name, it.subtitle, details.category ? [details.category] : [], it.cover, details.nameTh, details.nameEn,
             details.nameJp, details.set, details.number, details.rarity, details.language, details.photo,
             details.type, details.ean13, details.unitsPer, details.finish, details.condition,
-            details.setCode, details.hp, details.illustrator])).rows[0].id
+            details.setCode, details.hp, details.illustrator, details.productCode])).rows[0].id
         if (details.photo && !it.cover) await c.query('UPDATE "MD_cards" SET cover_url = $1 WHERE id = $2', ['/api/cards/' + id + '/image', id])
         if (it.setId) await c.query('UPDATE "MD_cards" SET card_set_id = $1 WHERE id = $2', [it.setId, id])
         newCards++
