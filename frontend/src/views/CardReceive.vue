@@ -228,8 +228,20 @@ function selectPhoto(event) {
 }
 
 function showPriceSearch() {
-  const query = cardQuery()
-  if (!query.name.trim() || analysing.value || busy.value) return
+  if (analysing.value || busy.value) return
+  const existing = card.value
+  const details = existing ?? form.collection
+  const category = existing?.set_game || existing?.categories?.[0] || details.category || ''
+  const query = isSingle.value ? {
+    ...cardQuery(), game: recognizedGame(category) || 'Other',
+    number: details.card_number, setCode: details.set_code || details.set_name,
+    rarity: details.rarity, language: details.language,
+  } : {
+    kind: form.kind, name: existing?.title ?? form.name, ean: EAN_RE.test(details.ean13?.trim()) ? details.ean13.trim() : '',
+    game: recognizedGame(category), setCode: details.set_code, productCode: details.product_code,
+    language: details.language, unitsPer: details.units_per,
+  }
+  if (!query.name.trim() && !query.ean) return
   priceCard.value = query
 }
 
@@ -465,7 +477,9 @@ onBeforeUnmount(() => { ctrl?.abort(); cancelAnalysis() })
             <label class="block text-sm font-medium">{{ t('rc.fPrice') }}
               <input v-model="form.price" data-sale-price type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" :class="[INP, 'mt-1.5']">
             </label>
-            <button v-if="isSingle" ref="priceSearchButton" type="button" class="btn !min-h-9 gap-1.5 text-xs" :disabled="!!analysing || busy || !(card?.title ?? form.name).trim()" @click="showPriceSearch">
+            <button ref="priceSearchButton" type="button" class="btn !min-h-9 gap-1.5 text-xs"
+              :disabled="!!analysing || busy || (!(card?.title ?? form.name).trim() && (isSingle || !EAN_RE.test(form.collection.ean13.trim())))"
+              @click="showPriceSearch">
               <Icon name="search" :size="16" />{{ t('cp.find') }}
             </button>
           </div>

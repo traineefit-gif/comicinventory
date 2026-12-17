@@ -17,67 +17,72 @@ export function recognizedGame(value) {
   if (/^pok[eé]mon(?:\s*(?:trading card game|tcg))?$/.test(label)) return 'Pokémon'
   return ''
 }
-export const CURRENCIES = ['THB', 'JPY', 'USD', 'EUR', 'CNY']
-const fieldLimits = { name: 160, game: 64, number: 40, setCode: 40, rarity: 48, language: 48, condition: 48 }
-export const safeCard = (card = {}) => Object.fromEntries(Object.entries(fieldLimits).map(([key, max]) =>
-  [key, typeof card?.[key] === 'string' ? card[key].trim().slice(0, max) : '']))
+export const CURRENCIES = ['THB', 'JPY', 'USD', 'EUR', 'CNY', 'GBP', 'AUD', 'CAD', 'HKD', 'KRW', 'SGD']
+export const MAX_MARKET_OFFERS = 10
+const fieldLimits = { name: 160, game: 64, number: 40, setCode: 40, rarity: 48, language: 48, condition: 48, ean: 13, productCode: 40 }
+export function safeCard(card) {
+  const product = Object.fromEntries(Object.entries(fieldLimits).map(([key, max]) =>
+    [key, typeof card?.[key] === 'string' ? card[key].trim().slice(0, max) : '']))
+  product.kind = ['pack', 'box'].includes(card?.kind) ? card.kind : 'single'
+  product.unitsPer = null
+  if (product.kind === 'single') {
+    product.ean = product.productCode = ''
+  } else {
+    product.number = product.rarity = product.condition = ''
+    const units = Number(card?.unitsPer)
+    if (Number.isInteger(units) && units > 0 && units <= 10000) product.unitsPer = units
+  }
+  return product
+}
 
-function marketUrl(value, source) {
+function marketUrl(value) {
+  if (typeof value !== 'string' || value.length > 2048) return null
   try {
     const url = new URL(value)
-    const domain = CARD_MARKETS[source].domain
-    if (url.protocol === 'https:' && !url.username && !url.password &&
-        (url.hostname === domain || url.hostname.endsWith('.' + domain))) return url.href
+    if (url.protocol === 'https:' && !url.username && !url.password && url.hostname.includes('.')) return url
   } catch { /* Imported records can omit the link. */ }
-  return ''
+  return null
 }
 
-export function marketLinks(card) {
-  const words = [card.name, card.number, card.setCode, card.language].filter(Boolean).join(' ')
-  const q = encodeURIComponent(words)
-  const market = Object.hasOwn(GAMES, card.game) ? GAMES[card.game] : ''
-  return {
-    tcgcardprice: `https://www.tcgcardprice.com/search?q=${q}`,
-    cardstreet: `https://cardstreet.app/search?q=${q}`,
-    cardzcenter: `https://www.cardzcenter.com/search?q=${q}`,
-    yuyutei: market ? `https://yuyu-tei.jp/sell/${market}/s/search?search_word=${q}`
-      : 'https://www.google.com/search?q=' + encodeURIComponent('site:yuyu-tei.jp ' + words),
-    ebay: `https://www.ebay.com/sch/i.html?_nkw=${q}&LH_Complete=1&LH_Sold=1`,
-  }
-}
+const sourceFor = host => Object.keys(CARD_MARKETS).find(source => {
+  const { domain } = CARD_MARKETS[source]
+  return host === domain || host.endsWith('.' + domain)
+}) ?? host.replace(/^www\./, '')
 
 export function externalCardSearch(card) {
   const chinese = /^(zh(?:[-_](?:cn|hans))?|simplified chinese|chinese|จีน|简体中文)$/i.test(card.language)
-  const words = [card.name, card.number, card.setCode, chinese ? 'Chinese' : card.language].filter(Boolean)
+  const type = { box: 'booster box', pack: 'booster pack', single: 'card' }[card.kind]
+  const words = [card.ean, card.name, card.number, card.setCode, card.productCode, chinese ? 'Chinese' : card.language,
+    card.game === 'Other' ? '' : card.game, type, 'price'].filter(Boolean)
   return {
-    web: 'https://www.google.com/search?q=' + encodeURIComponent([...words, card.game, 'card price'].join(' ')),
-    pikaqian: card.game === 'Pokémon' && chinese
+    web: 'https://www.google.com/search?q=' + encodeURIComponent(words.join(' ')),
+    pikaqian: card.kind === 'single' && card.game === 'Pokémon' && chinese
       ? 'https://pikaqian.com/search?q=' + encodeURIComponent(card.name) : '',
   }
 }
 
-export function cardHobbySearch(card) {
-  if (!externalCardSearch(card).pikaqian || !/\p{Script=Han}/u.test(card.name) || !/^\d{1,3}\/\d{1,3}$/.test(card.number) ||
-      (card.condition && !/^ungraded$/i.test(card.condition))) return ''
-  return 'https://www.google.com/search?q=' + encodeURIComponent('site:cardhobby.com.cn/market/item ' + card.name + ' ' + card.number)
-}
-
 export function safeOffer(row) {
-  if (!Object.hasOwn(CARD_MARKETS, row?.source)) return null
+  if (!row) return null
+  const url = marketUrl(row.url)
+  const known = Object.hasOwn(CARD_MARKETS, row.source)
+  const redirect = url?.hostname === 'vertexaisearch.cloud.google.com' && url.pathname.startsWith('/grounding-api-redirect/')
+  if (redirect && !known && (typeof row.source !== 'string' || !/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(row.source))) return null
+  const source = redirect ? row.source : url ? sourceFor(url.hostname) : row.source
+  if ((known && source !== row.source) || (!url && !known)) return null
   const raw = typeof row.price === 'string' ? row.price.trim().replaceAll(',', '') : row.price
   const price = typeof raw === 'number' || (typeof raw === 'string' && /^\d+(\.\d+)?$/.test(raw)) ? Number(raw) : NaN
   if (!Number.isFinite(price) || price <= 0 || price > 1e8 || !CURRENCIES.includes(row.currency)) return null
   return {
-    source: row.source, price, currency: row.currency,
-    url: marketUrl(row.url, row.source),
+    source, price, currency: row.currency,
+    url: url?.href ?? '',
     notes: typeof row.notes === 'string' ? row.notes.slice(0, 240) : '',
     manual: row.manual === true,
-    ...(row.source === 'cardhobby' ? { kind: 'auctionBid' } : {}),
+    ...(source === 'cardhobby' && row.kind === 'auctionBid' && row.manual !== true ? { kind: 'auctionBid' } : {}),
   }
 }
 
 const safeDate = value => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : ''
-export const cardKey = card => JSON.stringify(Object.values(safeCard(card)).map(value => value.toLowerCase()))
+export const cardKey = card => JSON.stringify(Object.values(safeCard(card)).map(value => String(value ?? '').toLowerCase()))
 
 export function importMarketBackup(payload) {
   if (!Array.isArray(payload?.history) && !Array.isArray(payload?.valuationList)) throw new Error('invalid backup')
@@ -117,8 +122,7 @@ export function thbRange(offers) {
 }
 
 export function thaiMarketAverage(offers) {
-  const prices = offers.filter(({ source, currency }) =>
-    currency === 'THB' && ['tcgcardprice', 'cardstreet', 'cardzcenter'].includes(source))
+  const prices = offers.filter(({ kind, currency }) => currency === 'THB' && kind !== 'auctionBid')
   if (!prices.length) return null
   const average = prices.reduce((sum, { price }) => sum + price, 0) / prices.length
   return { price: Math.round(average * 100) / 100, count: prices.length }

@@ -6,14 +6,22 @@ import Icon from '@/components/Icon.vue'
 import CameraScanner from '@/components/CameraScanner.vue'
 import { prepareCardPhoto } from '@/utils/cardPhoto.js'
 import { t, getLang } from '@/i18n'
-import { CARD_MARKETS, CURRENCIES, GAMES, amountInBaht, cardHobbySearch, cardKey, externalCardSearch, importMarketBackup, marketLinks, marketSummary, mergeMarketHistory, recognizedGame, safeCard, safeOffer, thaiMarketAverage } from '@/utils/cardMarket.js'
+import { CARD_MARKETS, CURRENCIES, GAMES, MAX_MARKET_OFFERS, amountInBaht, cardKey, externalCardSearch, importMarketBackup, marketSummary, mergeMarketHistory, recognizedGame, safeCard, safeOffer, thaiMarketAverage } from '@/utils/cardMarket.js'
 
 const props = defineProps({ receiving: Boolean, initialCard: Object, initialPhoto: String })
 const emit = defineEmits(['use-card'])
 const storageKey = 'inventory.card-prices.v1'
 const route = useRoute()
 const form = reactive(safeCard(props.initialCard ?? { game: 'Pokémon', name: route.query.name }))
-const fields = ['name', 'number', 'setCode', 'language', 'rarity', 'condition']
+const kindLabels = { single: 'cp.singleProduct', pack: 'cd.kindPack', box: 'cd.kindBox' }
+const isSealed = computed(() => mode.value === 'single' && form.kind !== 'single')
+const fields = computed(() => {
+  if (mode.value === 'batch') return ['language', 'condition']
+  return isSealed.value ? ['name', 'ean', 'setCode', 'language'] : ['name', 'number', 'setCode', 'language', 'rarity', 'condition']
+})
+const canSearch = computed(() => isSealed.value
+  ? (!form.ean.trim() || /^\d{13}$/.test(form.ean.trim())) && Boolean(form.name.trim() || form.ean.trim())
+  : Boolean(form.game && form.name.trim()))
 const inputClass = 'mt-1 h-10 w-full rounded-xl border border-line bg-surface px-3 text-sm focus-visible:outline-2 focus-visible:outline-primary'
 const result = ref(null)
 const busy = ref(false)
@@ -43,16 +51,13 @@ const samples = [
 const pinnedOnly = ref(false)
 const history = ref(readHistory())
 let controller
-const manual = reactive({ source: '', price: '', currency: 'THB' })
+const manual = reactive({ open: false, source: '', url: '', price: '', currency: 'THB' })
 const marketRows = computed(() => {
   if (!result.value) return []
-  const links = marketLinks(result.value.card)
-  links.cardhobby = cardHobbySearch(result.value.card)
-  return Object.entries(CARD_MARKETS).filter(([source]) => links[source] ||
-    result.value.offers.some(offer => offer.source === source)).map(([source, market]) => {
-    const offer = result.value.offers.find(row => row.source === source)
-    const region = { yuyutei: 'cp.regionJapan', ebay: 'cp.regionGlobal', cardhobby: 'cp.regionChina' }[source] ?? 'cp.regionThai'
-    return { source, label: market.label, offer, region, link: offer?.url || links[source], baht: amountInBaht(offer, exchangeRates.value) }
+  return result.value.offers.map(offer => {
+    const { source } = offer
+    const market = Object.hasOwn(CARD_MARKETS, source) ? CARD_MARKETS[source] : null
+    return { source, label: market?.label ?? source, domain: market?.domain, offer, link: offer.url, baht: amountInBaht(offer, exchangeRates.value) }
   })
 })
 const thaiAverage = computed(() => thaiMarketAverage(result.value?.offers ?? []))
@@ -64,7 +69,7 @@ const externalLinks = computed(() => externalCardSearch(safeCard(form)))
 const shownHistory = computed(() => pinnedOnly.value ? history.value.filter(row => row.pinned) : history.value)
 
 onMounted(() => {
-  if (props.initialCard?.name && props.initialCard?.game) runSearch()
+  if (props.initialCard && canSearch.value) runSearch()
 })
 
 watch(needsRates, async needed => {
@@ -82,8 +87,8 @@ function readHistory() {
     const data = JSON.parse(localStorage.getItem(storageKey) ?? '[]')
     return Array.isArray(data) ? data.slice(0, 200).flatMap(row => {
       const card = safeCard(row?.card)
-      if (!card.name) return []
-      const offers = Array.isArray(row.offers) ? row.offers.slice(0, Object.keys(CARD_MARKETS).length).map(safeOffer).filter(Boolean) : []
+      if (!card.name && !card.ean) return []
+      const offers = Array.isArray(row.offers) ? row.offers.slice(0, MAX_MARKET_OFFERS).map(safeOffer).filter(Boolean) : []
       return [{ card, offers, savedAt: typeof row.savedAt === 'string' ? row.savedAt : '', imported: row.imported === true, pinned: row.pinned === true }]
     }) : []
   } catch { return [] }
@@ -104,6 +109,7 @@ function displayDate(value) {
   return value && Number.isFinite(date.getTime()) ? new Intl.DateTimeFormat(getLang(), { dateStyle: 'medium', timeStyle: 'short' }).format(date) : '–'
 }
 function refreshResult() {
+  mode.value = 'single'
   Object.assign(form, result.value.card)
   runSearch({ refresh: true })
 }
@@ -128,12 +134,13 @@ function applyToReceiving(price) {
   })
 }
 function expandResult() {
+  mode.value = 'single'
   Object.assign(form, result.value.card)
   runSearch({ deep: true })
 }
 async function copyResult() {
   const { card } = result.value
-  const lines = [[card.name, card.game, card.number, card.setCode].filter(Boolean).join(' · ')]
+  const lines = [[card.name, card.game, card.kind !== 'single' && t(kindLabels[card.kind]), card.number, card.setCode, card.ean].filter(Boolean).join(' · ')]
   for (const row of marketRows.value) {
     if (row.offer) lines.push([row.label, row.offer.kind === 'auctionBid' ? t('cp.auctionBid') : '',
       displayPrice(row.offer.price, row.offer.currency), row.link].filter(Boolean).join(' '))
@@ -147,10 +154,11 @@ async function copyResult() {
 function openEntry(entry) {
   controller?.abort()
   busy.value = false
+  if (entry.card.kind !== 'single') mode.value = 'single'
   Object.assign(form, entry.card)
   result.value = entry
   message.value = error.value = ''
-  manual.source = ''
+  manual.open = false
 }
 
 async function lookup(card, signal, options) {
@@ -162,9 +170,10 @@ async function lookup(card, signal, options) {
   if (!response.available || !found.length) {
     return { entry: { ...(latest ?? saved), ...search }, notice: response.available ? 'cp.noPrices' : 'cp.notConfigured' }
   }
-  const offers = new Map(found.map(offer => [offer.source, offer]))
-  for (const offer of latest?.offers ?? []) if (offer.manual) offers.set(offer.source, offer)
-  return { entry: { ...saved, ...search, offers: [...offers.values()], savedAt: response.searchedAt }, notice: '' }
+  const manualOffers = (latest?.offers ?? []).filter(offer => offer.manual)
+  const offers = new Map([...manualOffers, ...found.filter(offer => !manualOffers.some(savedOffer => savedOffer.source === offer.source))]
+    .map(offer => [offer.source, offer]))
+  return { entry: { ...saved, ...search, offers: [...offers.values()].slice(0, MAX_MARKET_OFFERS), savedAt: response.searchedAt }, notice: '' }
 }
 
 function pauseRequest(action, seconds) {
@@ -185,12 +194,12 @@ function searchErrorKey(status) {
 }
 
 async function runSearch(options = {}) {
-  if (busy.value || photoBusy.value || retryIn.search || !form.game || !form.name.trim()) return
+  if (mode.value !== 'single' || busy.value || photoBusy.value || retryIn.search || !canSearch.value) return
   const card = safeCard(form)
   const latest = history.value.find(entry => cardKey(entry.card) === cardKey(card))
   const saved = { card, offers: [], savedAt: '', imported: false, pinned: latest?.pinned ?? false }
   result.value = options.deep ? result.value : latest ?? saved
-  manual.source = ''
+  manual.open = false
   message.value = error.value = ''
   busy.value = true
   controller?.abort()
@@ -218,7 +227,7 @@ async function runBatch() {
   if (lines.length > 5) { error.value = 'cp.batchLimit'; return }
   const cards = lines.map(line => {
     const [name, number, setCode, language] = line.split('|')
-    return safeCard({ ...form, name, number, setCode, language: language || form.language })
+    return safeCard({ ...form, kind: 'single', name, number, setCode, language: language || form.language })
   })
   if (cards.some(card => !card.name)) { error.value = 'cp.batchInvalid'; return }
   batchResults.value = [...new Map(cards.map(card => [cardKey(card), card])).values()].map(card => ({
@@ -260,10 +269,10 @@ function pickSample(sample) {
 }
 
 function clearSearch() {
-  Object.assign(form, safeCard({ game: form.game }))
+  Object.assign(form, safeCard({ game: form.game, kind: form.kind }))
   result.value = null
   error.value = message.value = ''
-  manual.source = ''
+  manual.open = false
 }
 
 function selectPhoto(event) {
@@ -303,17 +312,16 @@ async function identifyPhoto(file) {
 }
 function saveManual() {
   if (!result.value) return
-  const previous = result.value.offers.find(offer => offer.source === manual.source)
-  const offer = safeOffer({ ...manual, manual: true, url: previous?.url })
-  if (!offer) { error.value = 'cp.invalidPrice'; return }
+  const offer = safeOffer({ ...manual, manual: true })
+  if (!offer || (!manual.source && !offer.url)) { error.value = 'cp.invalidManualOffer'; return }
   error.value = ''
   result.value = { ...result.value, offers: [...result.value.offers.filter(row => row.source !== offer.source), offer] }
   if (!result.value.savedAt) result.value.savedAt = new Date().toISOString()
-  manual.source = ''
+  manual.open = false
   remember(result.value)
 }
 function editManual(row) {
-  Object.assign(manual, { source: row.source, price: row.offer?.price ?? '', currency: row.offer?.currency ?? 'THB' })
+  Object.assign(manual, { open: true, source: row?.source ?? '', url: row?.link ?? '', price: row?.offer.price ?? '', currency: row?.offer.currency ?? 'THB' })
 }
 function togglePin() {
   if (!result.value) return
@@ -362,7 +370,7 @@ onBeforeUnmount(() => {
           :disabled="busy || photoBusy" @click="mode = option; message = ''; error = ''">{{ t('cp.' + option) }}</button>
       </div>
     </div>
-    <div v-if="mode === 'single' && !props.initialCard" class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-line bg-bg p-3">
+    <div v-if="mode === 'single' && !isSealed && !props.initialCard" class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-line bg-bg p-3">
       <div class="min-w-0 flex-1">
         <p class="text-sm font-semibold">{{ t('cp.photoTitle') }}</p>
         <p class="mt-1 text-xs text-muted">{{ t('cp.photoPrivacy') }}</p>
@@ -375,32 +383,39 @@ onBeforeUnmount(() => {
     </div>
     <fieldset :disabled="busy || photoBusy" class="min-w-0 space-y-3">
     <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <label v-if="mode === 'single'" class="block text-sm font-semibold">
+        {{ t('cd.productType') }}
+        <select v-model="form.kind" :class="inputClass" :disabled="Boolean(props.initialCard)">
+          <option v-for="(label, kind) in kindLabels" :key="kind" :value="kind">{{ t(label) }}</option>
+        </select>
+      </label>
       <label class="block text-sm font-semibold">
         {{ t('cp.game') }}
         <select v-model="form.game" :class="inputClass" :disabled="Boolean(props.initialCard?.game)">
-          <option disabled value="">{{ t('cp.pickGame') }}</option>
+          <option :disabled="!isSealed" value="">{{ t('cp.pickGame') }}</option>
           <option v-for="game in Object.keys(GAMES)" :key="game" :value="game">{{ game === 'Other' ? t('is.other') : game }}</option>
         </select>
       </label>
-      <label v-for="field in (mode === 'single' ? fields : ['language', 'condition'])" :key="field" class="block text-sm font-semibold" :class="field === 'name' ? 'lg:col-span-2' : ''">
-        {{ t('cp.' + field) }}<span v-if="field === 'name'" class="text-danger"> *</span>
-        <input v-model="form[field]" type="text" :required="field === 'name'" :readonly="Boolean(props.initialCard) && field !== 'condition'"
-          :maxlength="field === 'name' ? 160 : 40" :placeholder="field === 'name' ? 'Charizard ex' : undefined" :class="inputClass">
+      <label v-for="field in fields" :key="field" class="block text-sm font-semibold" :class="field === 'name' ? 'lg:col-span-2' : ''">
+        {{ t(field === 'name' && isSealed ? 'cd.productName' : 'cp.' + field) }}<span v-if="field === 'name' && !isSealed" class="text-danger"> *</span>
+        <input v-model.trim="form[field]" type="text" :required="field === 'name' && !isSealed" :readonly="Boolean(props.initialCard) && field !== 'condition'"
+          :maxlength="{ name: 160, ean: 13, language: 48 }[field] ?? 40" :inputmode="field === 'ean' ? 'numeric' : undefined"
+          :pattern="field === 'ean' ? '[0-9]{13}' : undefined" :placeholder="field === 'name' && !isSealed ? 'Charizard ex' : undefined" :class="inputClass">
       </label>
     </div>
     <label v-if="mode === 'batch'" class="block text-sm font-semibold">
       {{ t('cp.batchFormat') }}
       <textarea v-model="batchText" rows="4" maxlength="1500" class="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm" placeholder="Charizard ex | 066/108 | SV3 | Japanese"></textarea>
     </label>
-    <div v-if="mode === 'single' && !props.initialCard" class="flex flex-wrap items-center gap-1.5 text-xs">
+    <div v-if="mode === 'single' && !isSealed && !props.initialCard" class="flex flex-wrap items-center gap-1.5 text-xs">
       <span class="text-muted">{{ t('cp.samples') }}</span>
       <button v-for="sample in samples" :key="sample.name" type="button" class="rounded-lg bg-secondary px-2.5 py-1.5 font-medium text-primary" @click="pickSample(sample)">{{ sample.name }} {{ sample.number || sample.setCode }}</button>
     </div>
     </fieldset>
     <div class="flex flex-wrap items-center gap-2 border-t border-line pt-3">
-      <button v-if="mode === 'single'" type="submit" :disabled="busy || photoBusy || retryIn.search > 0 || !form.game || !form.name.trim()" class="btn btn-primary gap-2"><Icon name="search" :size="16" />{{ t(busy ? 'state.loading' : 'cp.find') }}</button>
+      <button v-if="mode === 'single'" type="submit" :disabled="busy || photoBusy || retryIn.search > 0 || !canSearch" class="btn btn-primary gap-2"><Icon name="search" :size="16" />{{ t(busy ? 'state.loading' : 'cp.find') }}</button>
       <button v-else type="button" :disabled="busy || photoBusy || retryIn.search > 0 || !form.game || !batchText.trim()" class="btn btn-primary gap-2" @click="runBatch"><Icon name="search" :size="16" />{{ t(busy ? 'state.loading' : 'cp.findBatch') }}</button>
-      <template v-if="mode === 'single' && form.name.trim()">
+      <template v-if="mode === 'single' && (form.name.trim() || (isSealed && form.ean.trim()))">
         <a :href="externalLinks.web" target="_blank" rel="noopener noreferrer" class="btn">{{ t('cp.openWebSearch') }} ↗</a>
         <a v-if="externalLinks.pikaqian" :href="externalLinks.pikaqian" target="_blank" rel="noopener noreferrer" class="btn">PikaQian ↗</a>
       </template>
@@ -431,7 +446,7 @@ onBeforeUnmount(() => {
   <section v-if="!result && mode === 'single'" class="rounded-2xl border border-dashed border-line bg-bg px-5 py-7 text-center">
     <Icon name="chart" :size="23" class="mx-auto mb-2 text-primary" />
     <h2 class="font-semibold">{{ t('cp.readyTitle') }}</h2>
-    <p class="mx-auto mt-1 max-w-lg text-sm text-muted">{{ t('cp.readyHint') }}</p>
+    <p class="mx-auto mt-1 max-w-lg text-sm text-muted">{{ t(isSealed ? 'cp.sealedSearchHint' : 'cp.readyHint') }}</p>
   </section>
 
   <section v-if="result" class="card divide-y divide-line overflow-hidden">
@@ -443,14 +458,14 @@ onBeforeUnmount(() => {
       <div class="min-w-0 flex-1 space-y-3">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div class="min-w-0">
-            <h2 class="break-words text-xl font-bold sm:text-2xl">{{ result.card.name }}</h2>
+            <h2 class="break-words text-xl font-bold sm:text-2xl">{{ result.card.name || result.card.ean }}</h2>
             <p v-if="result.card.game" class="mt-1 text-sm text-muted">{{ result.card.game }}</p>
           </div>
           <div class="flex flex-wrap gap-2">
             <button type="button" class="btn !min-h-8 text-xs" :aria-pressed="result.pinned" @click="togglePin">{{ t(result.pinned ? 'cp.unpin' : 'cp.pin') }}</button>
-            <button type="button" class="btn !min-h-8 text-xs" :disabled="busy || photoBusy || retryIn.search > 0 || !result.card.game" @click="refreshResult">{{ t('cp.refreshResult') }}</button>
+            <button type="button" class="btn !min-h-8 text-xs" :disabled="busy || photoBusy || retryIn.search > 0 || (result.card.kind === 'single' && !result.card.game)" @click="refreshResult">{{ t('cp.refreshResult') }}</button>
             <button v-if="result.canSearchDeeper && !result.expanded" type="button" class="btn !min-h-8 text-xs"
-              aria-describedby="card-deep-cost" :disabled="busy || photoBusy || retryIn.search > 0 || !result.card.game"
+              aria-describedby="card-deep-cost" :disabled="busy || photoBusy || retryIn.search > 0 || (result.card.kind === 'single' && !result.card.game)"
               @click="expandResult">{{ t('cp.deepSearch') }}</button>
             <button type="button" class="btn !min-h-8 text-xs" @click="copyResult">{{ t('cp.copyResult') }}</button>
           </div>
@@ -461,8 +476,10 @@ onBeforeUnmount(() => {
         <dl class="flex flex-wrap gap-x-5 gap-y-1 text-sm">
           <div v-if="result.card.number" class="flex gap-2"><dt class="text-muted">{{ t('cp.number') }}</dt><dd class="font-semibold">{{ result.card.number }}</dd></div>
           <div v-if="result.card.setCode" class="flex gap-2"><dt class="text-muted">{{ t('cp.setCode') }}</dt><dd class="font-semibold">{{ result.card.setCode }}</dd></div>
+          <div v-if="result.card.name && result.card.ean" class="flex gap-2"><dt class="text-muted">{{ t('cp.ean') }}</dt><dd class="font-semibold">{{ result.card.ean }}</dd></div>
         </dl>
         <div class="flex flex-wrap gap-1.5">
+          <span v-if="result.card.kind !== 'single'" class="rounded-full border border-line bg-secondary px-2.5 py-1 text-xs">{{ t(kindLabels[result.card.kind]) }}</span>
           <span v-for="field in ['rarity', 'language', 'condition'].filter(key => result.card[key])" :key="field" class="rounded-full border border-line bg-secondary px-2.5 py-1 text-xs">{{ result.card[field] }}</span>
         </div>
         <div v-if="result.savedAt || needsRates" class="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2 text-xs text-muted">
@@ -477,32 +494,39 @@ onBeforeUnmount(() => {
       </div>
     </header>
     <div class="space-y-3 p-4 sm:p-6">
-      <h3 class="text-sm font-semibold">{{ t('cp.compareMarkets', { n: marketRows.length }) }}</h3>
-      <ul class="divide-y divide-line rounded-xl border border-line">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h3 class="text-sm font-semibold">{{ t('cp.compareMarkets', { n: marketRows.length }) }}</h3>
+        <button v-if="marketRows.length < MAX_MARKET_OFFERS" type="button" class="btn !min-h-8 text-xs" :disabled="busy" @click="editManual()">{{ t('cp.addPrice') }}</button>
+      </div>
+      <p v-if="!marketRows.length && !busy && !message" class="text-sm text-muted">{{ t('cp.noQuote') }}</p>
+      <ul v-if="marketRows.length" class="divide-y divide-line rounded-xl border border-line">
         <li v-for="row in marketRows" :key="row.source" class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-3 py-3 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:px-4">
           <div class="min-w-0">
             <div class="flex flex-wrap items-center gap-2">
-              <span class="font-semibold">{{ row.label }}</span>
-              <span class="rounded-full bg-secondary px-2 py-0.5 text-xs text-primary">{{ t(row.region) }}</span>
+              <span class="break-all font-semibold">{{ row.label }}</span>
+              <span v-if="row.domain" class="break-all text-xs text-muted">{{ row.domain }}</span>
               <span v-if="row.offer?.manual" class="rounded-full bg-secondary px-2 py-0.5 text-xs text-muted">{{ t('cp.manual') }}</span>
               <span v-if="row.offer?.kind === 'auctionBid'" class="rounded-full bg-secondary px-2 py-0.5 text-xs text-muted">{{ t('cp.auctionBid') }}</span>
             </div>
             <p v-if="row.offer?.notes" class="mt-1 break-words text-xs text-muted">{{ row.offer.kind === 'auctionBid' ? t('cp.auctionEnd', { date: row.offer.notes }) : row.offer.notes }}</p>
           </div>
           <div class="text-right">
-            <p v-if="row.offer" class="font-bold tabular-nums">{{ row.baht === null ? displayPrice(row.offer.price, row.offer.currency) : (row.offer.currency === 'THB' ? '' : '≈ ') + displayPrice(row.baht, 'THB') }}</p>
-            <p v-else class="text-sm text-muted">{{ t('cp.noQuote') }}</p>
+            <p class="font-bold tabular-nums">{{ row.baht === null ? displayPrice(row.offer.price, row.offer.currency) : (row.offer.currency === 'THB' ? '' : '≈ ') + displayPrice(row.baht, 'THB') }}</p>
             <p v-if="row.offer && row.offer.currency !== 'THB' && row.baht !== null" class="text-xs tabular-nums text-muted">{{ displayPrice(row.offer.price, row.offer.currency) }}</p>
           </div>
           <div class="col-span-2 flex flex-wrap gap-2 sm:col-span-1">
-            <button type="button" class="btn !min-h-8 !px-2 text-xs" :aria-label="t('cp.enterPrice') + ' ' + row.label" @click="editManual(row)">{{ t('cp.enterPrice') }}</button>
-            <a :href="row.link" target="_blank" rel="noopener noreferrer" class="btn !min-h-8 !px-2 text-xs" :aria-label="t('cp.openMarket') + ' ' + row.label">{{ t('cp.openMarket') }} ↗</a>
+            <button type="button" class="btn !min-h-8 !px-2 text-xs" :disabled="busy" :aria-label="t('cp.enterPrice') + ' ' + row.label" @click="editManual(row)">{{ t('cp.enterPrice') }}</button>
+            <a v-if="row.link" :href="row.link" target="_blank" rel="noopener noreferrer" class="btn !min-h-8 !px-2 text-xs" :aria-label="t('cp.openMarket') + ' ' + row.label">{{ t('cp.openMarket') }} ↗</a>
           </div>
         </li>
       </ul>
-      <form v-if="manual.source" class="flex flex-wrap items-end gap-2 rounded-xl border border-line p-3" @submit.prevent="saveManual">
+      <form v-if="manual.open" class="flex flex-wrap items-end gap-2 rounded-xl border border-line p-3" @submit.prevent="saveManual">
+      <label v-if="!manual.source" class="min-w-44 flex-1 text-sm font-semibold">
+        {{ t('cp.sourceUrl') }}
+        <input v-model.trim="manual.url" type="url" required maxlength="2048" placeholder="https://" :class="inputClass">
+      </label>
       <label class="min-w-24 flex-1 text-sm font-semibold">
-        {{ CARD_MARKETS[manual.source].label }}
+        {{ t('cp.offerPrice') }}
         <input v-model.number="manual.price" type="number" min="0.01" max="100000000" step="0.01" required :class="inputClass">
       </label>
       <label class="text-sm font-semibold">
@@ -510,10 +534,10 @@ onBeforeUnmount(() => {
         <select v-model="manual.currency" :class="inputClass"><option v-for="value in CURRENCIES" :key="value">{{ value }}</option></select>
       </label>
       <button type="submit" class="btn btn-primary">{{ t('form.save') }}</button>
-      <button type="button" class="btn" @click="manual.source = ''">{{ t('action.cancel') }}</button>
+      <button type="button" class="btn" @click="manual.open = false">{{ t('action.cancel') }}</button>
       </form>
     </div>
-    <div class="space-y-3 p-4 sm:p-6">
+    <div v-if="marketRows.length" class="space-y-3 p-4 sm:p-6">
       <dl class="grid grid-cols-2 gap-2 lg:grid-cols-4">
         <div class="rounded-xl border border-primary/30 bg-primary/5 p-3">
           <dt class="text-xs text-muted">{{ t('cp.thaiAverage') }}</dt>
@@ -567,7 +591,7 @@ onBeforeUnmount(() => {
     <ul v-else class="max-h-72 divide-y divide-line overflow-y-auto">
       <li v-for="entry in shownHistory" :key="cardKey(entry.card)">
         <button type="button" class="flex w-full items-center justify-between gap-2 rounded-lg p-2 text-left hover:bg-secondary" @click="openEntry(entry)">
-          <span class="min-w-0 break-words text-sm font-medium">{{ entry.card.name }}<span v-if="entry.card.number" class="text-muted"> · {{ entry.card.number }}</span></span>
+          <span class="min-w-0 break-words text-sm font-medium">{{ entry.card.name || entry.card.ean }}<span v-if="entry.card.kind !== 'single' || entry.card.number" class="text-muted"> · {{ entry.card.kind === 'single' ? entry.card.number : t(kindLabels[entry.card.kind]) }}</span></span>
           <span class="shrink-0 text-xs text-muted">{{ displayDate(entry.savedAt) }}</span>
         </button>
       </li>
