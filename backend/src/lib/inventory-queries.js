@@ -3,7 +3,7 @@ import { BOOK_LOW_STOCK_MAX } from '../config.js'
 
 // One row per book with total quantity across shelves and the shelf holding the most copies
 export const booksBase = (filter = '') => `
-  SELECT id, isbn, title, title_jp, title_en, title_th, author_jp, author_en, author_th, publisher, volume, volume_label, publication_year, notes, categories, cover_url, author, price, location_id, location_code, quantity, ${statusSql('quantity', BOOK_LOW_STOCK_MAX)} AS status
+  SELECT id, isbn, title, title_jp, title_en, title_th, author_jp, author_en, author_th, publisher, volume, volume_label, publication_year, publication_language, website_url, notes, categories, cover_url, author, price, location_id, location_code, quantity, ${statusSql('quantity', BOOK_LOW_STOCK_MAX)} AS status
   FROM (
     SELECT bk.id, bk.isbn,
            coalesce(nullif(bk.title_jp, ''), nullif(bs.title_jp, '')) AS title_jp, coalesce(nullif(bk.title_en, ''), nullif(bs.title_en, '')) AS title_en,
@@ -11,7 +11,7 @@ export const booksBase = (filter = '') => `
            bk.author_jp, bk.author_en, bk.author_th, bk.publisher,
            coalesce(nullif(bk.title_en, ''), nullif(bk.title_th, ''), nullif(bk.title_jp, ''), bs.title_en) AS title,
            CASE WHEN bk.volume_label ~ '^[0-9]{1,9}$' THEN bk.volume_label::int END AS volume, bk.volume_label,
-           bk.categories, bk.cover_url, bk.price_thb AS price, bk.publication_year, bk.notes,
+           bk.categories, bk.cover_url, bk.price_thb AS price, bk.publication_year, bk.publication_language, bk.website_url, bk.notes,
            coalesce(nullif(bk.author_en, ''), nullif(bk.author_th, ''), nullif(bk.author_jp, ''), '') AS author,
            (SELECT sum(i.quantity_on_hand)::int FROM "TD_book_inventory" i WHERE i.book_id = bk.id) AS quantity,
            (SELECT l.id FROM "TD_book_inventory" i JOIN "MD_locations" l ON l.id = i.location_id WHERE i.book_id = bk.id
@@ -26,8 +26,10 @@ export const BOOKS_BASE = booksBase()
 const collectionCode = "('C' || lpad(id::text, greatest(4, length(id::text)), '0'))"
 
 export const CARDS_BASE = `
-  SELECT id, ${collectionCode} AS card_code, title, subtitle, categories, cover_url, price, location_id, location_code, quantity, ${statusSql('quantity')} AS status
+  SELECT id, ${collectionCode} AS card_code, title, subtitle, categories, cover_url, price, location_id, location_code, quantity,
+         card_set_id, set_game, set_code, set_name, ${statusSql('quantity')} AS status
   FROM (
-    SELECT c.id, c.title, c.subtitle, c.categories, c.cover_url, c.price_thb AS price, c.location_id, l.code AS location_code, c.quantity_on_hand AS quantity
-    FROM "MD_cards" c LEFT JOIN "MD_locations" l ON l.id = c.location_id
+    SELECT c.id, c.title, c.subtitle, c.categories, c.cover_url, c.price_thb AS price, c.location_id, l.code AS location_code, c.quantity_on_hand AS quantity,
+           c.card_set_id, cs.game AS set_game, cs.code AS set_code, cs.name AS set_name
+    FROM "MD_cards" c LEFT JOIN "MD_locations" l ON l.id = c.location_id LEFT JOIN "MD_card_sets" cs ON cs.id = c.card_set_id
   ) c`

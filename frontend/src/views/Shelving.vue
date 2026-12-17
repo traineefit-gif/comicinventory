@@ -6,7 +6,6 @@ import Cover from '@/components/Cover.vue'
 import Icon from '@/components/Icon.vue'
 import PageBanner from '@/components/PageBanner.vue'
 import { ISBN_RE, normIsbn } from '@/utils/bookCode.js'
-import { useScanButton } from '@/stores/scan.js'
 import { useItemSearch } from '@/composables/useItemSearch.js'
 import { t } from '@/i18n'
 import { localized } from '@/utils/lang.js'
@@ -37,14 +36,6 @@ const ctrl = new AbortController()
 const { found, state, reset } = useItemSearch('books')
 const valid = computed(() => rows.value.length && rows.value.every(row =>
   Number.isInteger(row.quantity) && row.quantity >= 1 && row.quantity <= Math.min(row.available, 9999)))
-
-useScanButton((code) => {
-  if (!destination.value) {
-    error.value = 'sh.chooseFirst'
-  } else {
-    scanBook(code)
-  }
-})
 
 async function loadShelves() {
   loading.value = true

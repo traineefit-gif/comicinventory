@@ -13,7 +13,7 @@ const MOVES = `
     coalesce(nullif(b.title_jp, ''), nullif(bs.title_jp, '')) AS title_jp,
     coalesce(nullif(b.title_en, ''), nullif(bs.title_en, '')) AS title_en,
     coalesce(nullif(b.title_th, ''), nullif(bs.title_th, '')) AS title_th,
-    b.volume_label,
+    b.volume_label, coalesce(b.cover_url, c.cover_url) AS cover_url,
     CASE WHEN b.id IS NOT NULL THEN coalesce(nullif(b.title_en, ''), nullif(b.title_th, ''), nullif(b.title_jp, ''), '')
               || CASE WHEN b.volume_label IS NOT NULL THEN ' เล่ม ' || b.volume_label ELSE '' END
          WHEN c.id IS NOT NULL THEN c.title

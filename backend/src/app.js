@@ -9,6 +9,7 @@ import { errorHandler } from './lib/http.js'
 import { router as dashboard } from './routes/dashboard.js'
 import { router as books } from './routes/books.js'
 import { router as cards } from './routes/cards.js'
+import { router as cardSets } from './routes/card-sets.js'
 import { router as cardPrices } from './routes/card-prices.js'
 import { router as sets } from './routes/sets.js'
 import { router as locations } from './routes/locations.js'
@@ -62,6 +63,7 @@ app.use('/api', express.json({ limit: '1mb' }))
 export const closeAccess = await installAccess(app)
 app.use('/api/dashboard', dashboard)
 app.use('/api/books', books)
+app.use('/api/card-sets', cardSets)
 app.use('/api/cards', cards)
 app.use('/api/card-prices', cardPrices)
 app.use('/api/book-sets', sets)

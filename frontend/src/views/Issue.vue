@@ -16,6 +16,7 @@ import { useItemSearch } from '@/composables/useItemSearch.js'
 import Cover from '@/components/Cover.vue'
 import Icon from '@/components/Icon.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
+import ScanStart from '@/components/ScanStart.vue'
 
 const MAX_QTY = 9999
 const NOTE_MAX = 100
@@ -65,10 +66,10 @@ async function load(key) {
   }
 }
 
-// ---------- header search box (same one the receive page uses) ----------
+// ---------- search results ----------
 const { found, state: foundState } = useItemSearch('books')
 function choose(b) { search.value = ''; if (b.isbn) scan(b.isbn); else load({ id: b.id }) }
-useBookScanner(scan) // camera button next to the top search box
+useBookScanner(scan)
 // ---------- form ----------
 const stepQty = (d) => { form.qty = Math.min(maxQty.value, Math.max(1, (+form.qty || 1) + d)) }
 const onShelf = () => { form.qty = Math.min(+form.qty || 1, maxQty.value || 1) }
@@ -101,9 +102,14 @@ onBeforeUnmount(() => lookupCtrl?.abort())
 </script>
 
 <template>
-  <div>
-    <h1 class="flex items-center gap-2 text-2xl font-bold"><Icon name="scan" :size="28" />{{ t('nav.issue') }}</h1>
+  <div class="flex flex-wrap items-start gap-3">
+    <span class="mt-0.5 text-primary"><Icon name="scan" :size="40" :sw="2.2" /></span>
+    <div class="min-w-0 flex-1">
+      <h1 class="text-2xl font-bold">{{ t('nav.issue') }}</h1>
+      <p class="mt-1 text-sm text-ink/70">{{ t('is.subtitle') }}</p>
+    </div>
   </div>
+  <ScanStart @code="scan" />
   <p v-if="msg.text" role="status" aria-live="polite" class="rounded-xl px-4 py-3 text-sm font-medium" :class="msgClass">{{ msg.text }}</p>
 
   <section v-if="search && foundState !== 'idle'" class="card p-4">
@@ -190,9 +196,11 @@ onBeforeUnmount(() => lookupCtrl?.abort())
 
   <!-- recent issues -->
   <section class="card p-5" :aria-label="t('is.recent')">
-    <div class="mb-3 flex items-center justify-between gap-3">
-      <h2 class="flex items-center gap-2 font-bold"><Icon name="history" :size="20" class="text-primary" />{{ t('is.recent') }}</h2>
-      <RouterLink to="/movements" class="text-sm font-semibold text-primary hover:underline">{{ t('rc.viewAll') }} ›</RouterLink>
+    <div class="mb-3 flex items-center gap-3">
+      <span class="text-primary"><Icon name="history" :size="24" /></span>
+      <h2 class="flex-1 text-base font-bold">{{ t('is.recent') }}</h2>
+      <RouterLink to="/movements" class="hidden items-center gap-1 text-sm font-semibold text-primary hover:underline sm:flex">{{ t('rc.viewAll') }}<Icon name="chevronRight" :size="16" /></RouterLink>
+      <button type="button" class="btn gap-1.5 !rounded-full !min-h-9 !px-3.5 !text-[13px]" :disabled="recentStatus === 'loading'" @click="loadRecent()"><Icon name="refresh" :size="16" class="text-primary" />{{ t('rc.refresh') }}</button>
     </div>
     <div v-if="recentStatus === 'loading'" class="space-y-2" role="status"><div class="skeleton h-10"></div><div class="skeleton h-10"></div></div>
     <ErrorState v-else-if="recentStatus === 'error'" @retry="loadRecent()" />
@@ -203,8 +211,8 @@ onBeforeUnmount(() => lookupCtrl?.abort())
         <tbody>
           <tr v-for="r in recent.items" :key="r.id" class="border-b border-line last:border-0">
             <td class="whitespace-nowrap px-3 py-2.5">{{ fmtDateTime(r.at) }}</td>
-            <td class="px-3 py-2.5"><span class="flex items-center gap-2"><Cover :src="r.cover_url" :title="localized(r, 'title')" :volume="r.volume_label" class="h-9 w-7 shrink-0 rounded" />{{ bookName(localized(r, 'title'), r.volume_label) }}</span></td>
-            <td class="whitespace-nowrap px-3 py-2.5">{{ r.quantity }} {{ t('unit.books') }}</td>
+            <td class="px-3 py-2.5"><span class="flex items-center gap-2"><Cover :src="r.cover_url" :title="localized(r, 'title')" :volume="r.volume_label" class="h-14 w-10 shrink-0 rounded-md" /><span class="font-medium">{{ bookName(localized(r, 'title'), r.volume_label) }}</span></span></td>
+            <td class="whitespace-nowrap px-3 py-2.5"><span class="rounded-full bg-danger/12 px-3 py-1 font-semibold text-danger">−{{ num(r.quantity) }}</span></td>
             <td class="whitespace-nowrap px-3 py-2.5">{{ r.unit_price != null ? `${money(r.unit_price)} ${t('is.baht')}` : '–' }}</td>
             <td class="whitespace-nowrap px-3 py-2.5">{{ ISSUE_CHANNELS[r.issue_channel] ?? '–' }}</td>
             <td class="whitespace-nowrap px-3 py-2.5">{{ r.operator || '–' }}</td>

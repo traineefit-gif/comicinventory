@@ -4,7 +4,6 @@ import { api } from '@/api'
 import { t } from '@/i18n'
 import { localized } from '@/utils/lang.js'
 import { num } from '@/utils/format.js'
-import { search } from '@/stores/search.js'
 import { useBookScanner, ISBN_RE, normIsbn } from '@/composables/useBookScanner.js'
 import { useListPage } from '@/composables/useListPage.js'
 import Cover from '@/components/Cover.vue'
@@ -18,7 +17,8 @@ import StatusTabs from '@/components/StatusTabs.vue'
 // Stock count (นับสต็อก): find a book (scan, search or the "not counted" list), type how many copies are really there, save.
 // The first count of a book only records the number; a later count that differs is logged as a receive / issue.
 const TABS = [['not_counted', 'tab.notCounted', 'muted'], ['all', 'tab.all', 'primary'], ['in_stock', 'tab.in', 'success'], ['low_stock', 'tab.low', 'warning'], ['out_of_stock', 'tab.out', 'danger']]
-const list = useListPage({ fetcher: (p, signal) => api.list('books', p, signal), limit: 20, sort: 'title', viewKey: 'view:count', status: 'not_counted' })
+const search = ref('')
+const list = useListPage({ fetcher: (p, signal) => api.list('books', p, signal), limit: 20, sort: 'title', viewKey: 'view:count', status: 'not_counted', searchTerm: search })
 
 const name = (b) => localized(b, 'title') + (b.volume_label || b.volume != null ? ` · ${t('book.volume')} ${b.volume_label || b.volume}` : '')
 const counts = list.counts
@@ -101,7 +101,7 @@ useBookScanner((raw) => {
   search.value = isbn
   const quantity = pendingScan.value?.isbn === isbn ? pendingScan.value.quantity + 1 : 1
   pendingScan.value = { isbn, quantity }
-}, { clearSearch: false })
+})
 watch([list.items, list.state, pendingScan], async ([items, status, scan]) => {
   if (!scan || status !== 'ok' || search.value !== scan.isbn) return
   const book = items.find(item => item.isbn === scan.isbn)

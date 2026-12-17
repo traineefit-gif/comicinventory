@@ -29,7 +29,7 @@ const TABS = [['all', 'tab.all', 'primary'], ['active', 'loc.active', 'success']
 const ZONES = ['มังงะ', 'การ์ดเกม'] // a new shelf is either manga (code B-<floor><shelf>) or card games
 
 const SORTS = [['code', 'sort.code'], ['latest', 'sort.latest']]
-const list = useListPage({ fetcher: (p, signal) => api.listLocations(p, signal), limit: 12, sort: 'code', viewKey: 'view:locations' })
+const list = useListPage({ fetcher: (p, signal) => api.listLocations(p, signal), limit: 20, sort: 'code', viewKey: 'view:locations' })
 const ZONE_TABS = [['all', 'loc.zoneAll', 'primary'], ['มังงะ', 'loc.zoneBooks', 'primary'], ['การ์ดเกม', 'loc.zoneCards', 'primary']]
 const stats = useLoader((signal) => api.locationsSummary(signal, list.zone.value))
 stats.load()

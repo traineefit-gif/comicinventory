@@ -2,8 +2,8 @@
 import { useLoader } from '@/composables/useLoader.js'
 import ErrorState from '@/components/ErrorState.vue'
 import { MAX_QTY, useReceiptCart } from '@/composables/useReceiptCart.js'
-import { validCover } from '@/utils/validation.js'
-import { movementName } from '@/utils/lang.js'
+import { validHttpUrl } from '@/utils/validation.js'
+import { localized, movementName } from '@/utils/lang.js'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { api } from '@/api'
 import { t } from '@/i18n'
@@ -14,9 +14,13 @@ import { useItemSearch } from '@/composables/useItemSearch.js'
 import Cover from '@/components/Cover.vue'
 import Icon from '@/components/Icon.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
+import ScanStart from '@/components/ScanStart.vue'
+import { STOCK_STATUS } from '@/utils/stockStatus.js'
 
 const LANGS = [['jp', '日本語', 'ja'], ['en', 'English', 'en'], ['th', 'ไทย', 'th']]
-const INP = 'h-11 w-full rounded-xl border border-line bg-surface px-3 text-sm font-medium focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30'
+const INP = 'entry-input mt-1.5 h-10 w-full min-w-0 rounded-lg px-3 text-sm'
+// Example values shown as placeholders in the new-book form.
+const EXAMPLE = { title_jp: 'ONE PIECE', title_en: 'One Piece', title_th: 'วันพีซ', author_jp: '尾田栄一郎', author_en: 'Eiichiro Oda', author_th: 'เออิจิโระ โอดะ' }
 const SMALL = 'h-10 rounded-lg border border-line bg-surface px-2 text-sm font-semibold focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30'
 
 const bookName = (title, volume) => title + (volume != null && volume !== '' ? ` · ${t('book.volume')} ${volume}` : '')
@@ -33,12 +37,17 @@ const result = ref(null)
 const lastLines = ref([])
 const entryEl = ref(null)
 
-const form = reactive({ isbn: '', year: '', notes: '', qty: 1, cost: '', price: '', shelf: '', series: '', publisher: '', volume: '', cover_url: '', title_jp: '', title_en: '', title_th: '', author_jp: '', author_en: '', author_th: '' })
+const form = reactive({ isbn: '', year: '', publication_language: '', notes: '', qty: 1, cost: '', price: '', shelf: '', series: '', publisher: '', volume: '', cover_url: '', title_jp: '', title_en: '', title_th: '', author_jp: '', author_en: '', author_th: '' })
 const formError = ref('')
+const aiError = ref('')
 const hint = ref('')
 const researching = ref(false)
 
 const active = computed(() => !!(cur.value || cart.value.length))
+const entryTitle = computed(() => cur.value?.found ? localized(cur.value.book, 'title') : localized(form, 'title') || cur.value?.draft?.title_raw || '')
+const entryVolume = computed(() => cur.value?.found ? cur.value.book.volume_label || cur.value.book.volume : form.volume)
+const entryIsbn = computed(() => cur.value?.manual ? normIsbn(form.isbn) : cur.value?.isbn || cur.value?.book?.isbn)
+const entryStatus = computed(() => STOCK_STATUS[cur.value?.book?.status])
 const say = (text = '', tone = 'ok') => { msg.text = text; msg.tone = tone }
 const shelfCode = (id) => locations.value.find((x) => String(x.id) === String(id))?.code ?? ''
 const msgClass = computed(() => ({ ok: 'bg-success/15 text-success', warn: 'bg-warning/15 text-warning', err: 'bg-danger-soft text-danger' }[msg.tone]))
@@ -73,13 +82,14 @@ async function scan(raw) {
 async function openEntry({ isbn = null, found = false, book = null, draft = {}, manual = false }) {
   const isOld = found, b = book, d = draft
   Object.assign(form, {
-    isbn: '', year: '', notes: '',
+    isbn: '', year: '', publication_language: '', notes: '',
     qty: 1, cost: '', price: isOld && b.price ? b.price : '', shelf: isOld ? (b.location_id ?? '') : '', series: '',
     publisher: d.publisher ?? '', volume: d.volume_label ?? '', cover_url: d.cover_url ?? '',
     title_jp: d.title_jp ?? '', title_en: d.title_en ?? '', title_th: d.title_th ?? '',
     author_jp: d.author_jp ?? '', author_en: d.author_en ?? '', author_th: d.author_th ?? '',
   })
   formError.value = ''
+  aiError.value = ''
   hint.value = ''
   cur.value = { status: 'ready', isbn, found: isOld, book: b, draft: d, manual }
   await nextTick()
@@ -98,13 +108,13 @@ async function searchAgain() {
   if (researching.value || !cur.value || cur.value.found) return
   // a book added by hand: use the ISBN typed in the form if there is one, otherwise the title typed in the AI box
   const isbn = cur.value.manual ? normIsbn(form.isbn) : cur.value.isbn
-  if (isbn && !ISBN_RE.test(isbn)) { formError.value = t('rc.invalid'); return }
-  if (!isbn && !hint.value.trim()) { formError.value = t('rc.aiNeedHint'); return }
+  if (isbn && !ISBN_RE.test(isbn)) { aiError.value = t('rc.invalid'); return }
+  if (!isbn && !hint.value.trim()) { aiError.value = t('rc.aiNeedHint'); return }
   const entry = cur.value
   lookupCtrl?.abort()
   lookupCtrl = new AbortController()
   researching.value = true
-  formError.value = ''
+  aiError.value = ''
   try {
     const r = await api.lookupIsbn(isbn, lookupCtrl.signal, { hint: hint.value.trim() })
     if (cur.value !== entry) return
@@ -118,8 +128,8 @@ async function searchAgain() {
     for (const k of ['title', 'author']) for (const [l] of LANGS) form[`${k}_${l}`] = d[`${k}_${l}`] ?? ''
     Object.assign(form, { publisher: d.publisher ?? '', volume: d.volume_label ?? form.volume, cover_url: d.cover_url || form.cover_url })
     cur.value = { ...cur.value, draft: d }
-    if (!d.source || d.source === 'manual') formError.value = t('rc.againNone')
-  } catch (e) { if (e.name !== 'AbortError' && cur.value === entry) formError.value = t('state.errorBody') } finally { researching.value = false }
+    if (!d.source || d.source === 'manual') aiError.value = t('rc.againNone')
+  } catch (e) { if (e.name !== 'AbortError' && cur.value === entry) aiError.value = t('state.errorBody') } finally { researching.value = false }
 }
 
 // picked an existing series: copy names, author, publisher so they are spelled exactly as before
@@ -139,7 +149,7 @@ function addToCart() {
   const year = String(form.year).trim()
   if (!isOld && year && !(Number.isInteger(+year) && +year >= 1 && +year <= 9999)) return fail(t('rc.yearInvalid'))
   if (!isOld && !form.title_jp.trim() && !form.title_en.trim() && !form.title_th.trim()) return fail(t('rc.titleRequired'))
-  if (!isOld && !validCover(form.cover_url)) return fail(t('rc.coverInvalid'))
+  if (!isOld && !validHttpUrl(form.cover_url)) return fail(t('rc.coverInvalid'))
   if (!Number.isInteger(qty) || qty < 1 || qty > MAX_QTY) return fail(t('rc.qtyRequired'))
   if (!validPrices(form)) return fail(t('rc.priceRequired'))
   let item
@@ -150,6 +160,7 @@ function addToCart() {
     for (const k of ['title', 'author']) for (const [l] of LANGS) nb[`${k}_${l}`] = form[`${k}_${l}`].trim()
     nb.publisher = form.publisher.trim(); nb.volume_label = String(form.volume).trim(); nb.cover_url = form.cover_url.trim() || null
     nb.publication_year = year ? +year : null; nb.notes = form.notes.trim()
+    nb.publication_language = form.publication_language.trim() || null
     item = { isbn, bookId: null, title: pick(nb, 'title'), volume: nb.volume_label, cover_url: nb.cover_url, oldPrice: null, stock: 0, newBook: nb }
   }
   Object.assign(item, { key: ++uid, qty, cost, price, locationId: String(form.shelf ?? '') })
@@ -187,8 +198,8 @@ function printStickers() {
   window.print()
 }
 
-// ---------- search results (header search box) ----------
-const { found, state: foundState, focus } = useItemSearch('books')
+// ---------- search results ----------
+const { found, state: foundState } = useItemSearch('books')
 function choose(b) { // a book with no ISBN is opened by id
   search.value = ''
   if (b.isbn) return scan(b.isbn)
@@ -197,7 +208,7 @@ function choose(b) { // a book with no ISBN is opened by id
   if (existing) { existing.qty = Math.min(MAX_QTY, existing.qty + 1); return say(t('rc.addedAgain', { name: bookName(existing.title, existing.volume), n: existing.qty }), 'ok') }
   openEntry({ found: true, book: b })
 }
-useBookScanner(scan) // camera button next to the top search box
+useBookScanner(scan)
 
 // ---------- recent receipts today ----------
 const { data: recent, status: recentStatus, load: loadRecent } = useLoader(signal =>
@@ -218,13 +229,16 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div>
-    <div class="flex flex-wrap items-center gap-3">
-      <h1 class="flex items-center gap-2 text-2xl font-bold"><Icon name="scan" :size="28" />{{ t('nav.receive') }}</h1>
-      <button type="button" class="btn ml-auto gap-2" @click="addManually"><Icon name="plus" :size="16" :sw="2.5" />{{ t('rc.manualBtn') }}</button>
+  <div class="flex flex-wrap items-start gap-3">
+    <span class="mt-0.5 text-primary"><Icon name="scan" :size="40" :sw="2.2" /></span>
+    <div class="min-w-0 flex-1">
+      <h1 class="text-2xl font-bold">{{ t('nav.receive') }}</h1>
+      <p class="mt-1 text-sm text-ink/70">{{ t('rc.subtitle') }}</p>
     </div>
-    <p class="mt-1 text-sm text-ink/70">{{ t('rc.subtitle') }}</p>
+    <button type="button" class="btn gap-2 !rounded-full shadow-sm" @click="addManually"><Icon name="plus" :size="16" :sw="2.5" class="text-primary" />{{ t('rc.manualBtn') }}</button>
   </div>
+
+  <ScanStart @code="scan" />
   <p v-if="msg.text" role="status" aria-live="polite" class="rounded-xl px-4 py-3 text-sm font-medium" :class="msgClass">{{ msg.text }}</p>
 
   <div v-if="result" class="card space-y-3 border-2 border-success/40 p-5" role="status">
@@ -237,13 +251,6 @@ onBeforeUnmount(() => {
     </div>
   </div>
 
-  <!-- compact bar (working) -->
-  <div v-if="active" class="card flex flex-wrap items-center gap-3 px-5 py-3">
-    <span class="text-primary"><Icon name="scan" :size="24" /></span>
-    <p class="min-w-0 flex-1 text-sm font-semibold">{{ t('rc.compactTitle') }}</p>
-    <button type="button" class="btn !min-h-10 !px-4 !text-[13px]" @click="focus()"><Icon name="search" :size="16" />{{ t('rc.searchBtn') }}</button>
-  </div>
-
   <div v-if="active" class="grid items-start gap-6 lg:grid-cols-3">
     <div class="space-y-4 lg:col-span-2">
       <!-- the book that was just scanned -->
@@ -252,90 +259,108 @@ onBeforeUnmount(() => {
         <div class="flex-1 space-y-2"><div class="skeleton h-5 w-2/3"></div><div class="skeleton h-4 w-1/3"></div></div>
         <span class="text-sm text-ink/70">{{ t('rc.searching') }}</span>
       </div>
-      <form v-else-if="cur" ref="entryEl" novalidate class="card space-y-4 border-2 border-primary/40 p-5" @submit.prevent="addToCart">
-        <div v-if="cur.found" class="flex gap-4">
-          <Cover :src="cur.book.cover_url" :title="cur.book.title" :volume="cur.book.volume" class="h-28 w-20 shrink-0 rounded-lg" />
-          <div class="min-w-0 flex-1 space-y-1.5">
-            <span class="inline-flex rounded-full bg-success px-2.5 py-1 text-xs font-semibold text-white">{{ t('rc.foundBadge') }}</span>
-            <h2 class="text-lg font-bold">{{ bookName(cur.book.title, cur.book.volume) }}</h2>
-            <p class="text-xs text-ink/60">ISBN {{ cur.isbn || cur.book.isbn || '–' }}</p>
-            <p class="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-ink/80">
-              <StatusBadge :status="cur.book.status" /><span>{{ t('book.remaining') }} {{ num(cur.book.quantity) }} {{ t('unit.books') }}</span>
-              <span>{{ t('rc.curPrice') }} <b>{{ baht(cur.book.price) }}</b></span><span>{{ t('rc.curShelf') }} <b>{{ cur.book.location_code || t('rc.none') }}</b></span>
+      <form v-else-if="cur" ref="entryEl" novalidate class="receive-entry" @submit.prevent="addToCart">
+        <header class="entry-hero">
+          <Cover :src="cur.found ? cur.book.cover_url : form.cover_url.trim() || null" :title="entryTitle" :volume="entryVolume" class="entry-cover" />
+          <div class="min-w-0 space-y-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="entry-pill"><Icon name="book" :size="14" />{{ t(cur.found ? 'rc.foundBadge' : 'rc.newBadge') }}</span>
+              <span v-if="entryStatus" class="entry-pill entry-status" :data-status="cur.book.status">{{ t(entryStatus.label) }}</span>
+            </div>
+            <h2 class="text-xl leading-snug font-bold wrap-break-word sm:text-2xl">{{ entryTitle ? bookName(entryTitle, entryVolume) : t(cur.manual ? 'rc.manualTitle' : 'rc.newTitle') }}</h2>
+            <p class="entry-muted text-sm">ISBN <span class="tabular-nums">{{ entryIsbn || '–' }}</span></p>
+            <p v-if="cur.found" class="entry-muted flex flex-wrap gap-x-4 gap-y-1 text-sm">
+              <span>{{ t('book.remaining') }} <b v-if="cur.book.quantity != null">{{ num(cur.book.quantity) }} {{ t('unit.books') }}</b><span v-else>–</span></span>
+              <span>{{ t('rc.curPrice') }} <b>{{ baht(cur.book.price) }}</b></span>
+              <span>{{ t('rc.curShelf') }} <b>{{ cur.book.location_code || t('rc.none') }}</b></span>
             </p>
-          </div>
-        </div>
-        <div v-else class="flex gap-4">
-          <Cover :src="form.cover_url.trim() || null" :title="pick(cur.draft, 'title') || cur.draft.title_raw" :volume="cur.draft.volume_label" class="h-28 w-20 shrink-0 rounded-lg" />
-          <div class="min-w-0 flex-1 space-y-1.5">
-            <span class="inline-flex rounded-full bg-primary px-2.5 py-1 text-xs font-semibold text-white">{{ t('rc.newBadge') }}</span>
-            <h2 class="text-lg font-bold">{{ t(cur.manual ? 'rc.manualTitle' : 'rc.newTitle') }}</h2>
-            <p v-if="!cur.manual" class="text-xs text-ink/60">ISBN {{ cur.isbn }}<template v-if="cur.draft.title_raw"> · {{ t('rc.rawTitle') }}: {{ cur.draft.title_raw }}</template></p>
-            <p v-if="cur.manual" class="rounded-lg bg-secondary px-3 py-2 text-xs font-medium text-primary">{{ t('rc.manualHint') }}</p>
-            <p v-else-if="cur.draft.source" class="rounded-lg px-3 py-2 text-xs font-medium" :class="{ set: 'bg-success/15 text-success', ai: cur.draft.confidence === 'low' ? 'bg-danger-soft text-danger' : 'bg-warning/15 text-warning', manual: 'bg-secondary text-primary' }[cur.draft.source]">
+            <p v-else-if="cur.manual" class="entry-muted text-xs">{{ t('rc.manualHint') }}</p>
+            <p v-else-if="cur.draft.source" class="entry-muted text-xs">
               {{ t(cur.draft.source === 'ai' && cur.draft.confidence === 'low' ? 'rc.srcAiLow' : { set: 'rc.srcSet', ai: 'rc.srcAi', manual: 'rc.srcManual' }[cur.draft.source]) }}
             </p>
           </div>
-        </div>
+        </header>
 
         <template v-if="!cur.found">
-          <label v-if="cur.manual" class="block text-sm font-medium">{{ t('rc.fIsbn') }}
-            <input v-model="form.isbn" name="isbn" inputmode="numeric" maxlength="20" :placeholder="t('rc.fIsbnPh')" :class="[INP, 'mt-1.5']">
-          </label>
-          <div class="flex flex-wrap items-end gap-2 rounded-2xl border border-line p-3">
-            <label class="block min-w-52 flex-1 text-sm font-medium">{{ t(cur.manual ? 'rc.aiManualHint' : 'rc.againHint') }}
-              <input v-model="hint" maxlength="200" :placeholder="t('rc.againPh')" :class="[INP, 'mt-1.5']" @keydown.enter.prevent="searchAgain">
+          <section class="entry-section" aria-labelledby="receive-ai">
+            <h3 id="receive-ai" class="entry-heading"><Icon name="search" :size="17" />{{ t('rc.sectionAi') }}</h3>
+            <label v-if="cur.manual" class="block text-sm font-medium">{{ t('rc.fIsbn') }}
+              <input v-model="form.isbn" name="isbn" inputmode="text" maxlength="20" :placeholder="t('rc.fIsbnPh')" :class="INP">
             </label>
-            <button type="button" class="btn !min-h-11 gap-2" :disabled="researching" @click="searchAgain"><Icon name="search" :size="16" />{{ researching ? t('rc.againBusy') : t('rc.againBtn') }}</button>
-          </div>
-          <label class="block text-sm font-medium">{{ t('rc.seriesPick') }}
-            <input v-model="form.series" list="series-list" autocomplete="off" :placeholder="t('rc.seriesPh')" :class="[INP, 'mt-1.5']" @change="onSeries">
-            <datalist id="series-list"><option v-for="s in series" :key="s.label" :value="s.label" /></datalist>
-            <span class="mt-1 block text-xs font-normal text-ink/60">{{ t('rc.seriesHint') }}</span>
-          </label>
-          <fieldset v-for="[prefix, title, hint] in [['title', t('rc.gTitle') + ' *', t('rc.gTitleHint')], ['author', t('rc.gAuthor'), '']]" :key="prefix" class="space-y-2 rounded-2xl border border-line p-4">
-            <legend class="px-2 text-sm font-bold">{{ title }}</legend>
-            <p v-if="hint" class="text-xs text-ink/60">{{ hint }}</p>
-            <div class="grid gap-3 sm:grid-cols-3">
-              <label v-for="[k, label, lang] in LANGS" :key="k" class="block text-sm font-medium">
-                <span class="flex items-center gap-1.5"><span class="rounded bg-secondary px-1.5 py-0.5 text-[10px] font-bold text-primary">{{ k.toUpperCase() }}</span>{{ label }}</span>
-                <input v-model="form[`${prefix}_${k}`]" :lang="lang" maxlength="200" :class="[INP, 'mt-1.5']">
+            <div class="flex flex-wrap items-end gap-2">
+              <label class="min-w-0 flex-[1_1_15rem] text-sm font-medium">
+                <span class="entry-muted">{{ t(cur.manual ? 'rc.aiManualHint' : 'rc.againHint') }}</span>
+                <input v-model="hint" maxlength="200" :placeholder="t('rc.againPh')" :class="INP" @keydown.enter.prevent="searchAgain">
               </label>
+              <button type="button" class="btn btn-primary max-sm:w-full" :disabled="researching" @click="searchAgain"><Icon name="search" :size="16" />{{ researching ? t('rc.againBusy') : t('rc.sectionAi') }}</button>
             </div>
-          </fieldset>
-          <fieldset class="space-y-2 rounded-2xl border border-line p-4">
-            <legend class="px-2 text-sm font-bold">{{ t('rc.gPub') }}</legend>
-            <div class="grid gap-3 sm:grid-cols-3">
-              <label class="block text-sm font-medium">{{ t('rc.fPublisher') }}<input v-model="form.publisher" lang="en" maxlength="120" :class="[INP, 'mt-1.5']"></label>
-              <label class="block text-sm font-medium">{{ t('rc.fVolume') }}<input v-model="form.volume" maxlength="20" :class="[INP, 'mt-1.5']"></label>
-              <label class="block text-sm font-medium">{{ t('rc.fYear') }}<input v-model="form.year" type="number" min="1" max="9999" inputmode="numeric" placeholder="2015" :class="[INP, 'mt-1.5']"></label>
+            <p v-if="aiError" role="alert" class="entry-error">{{ aiError }}</p>
+          </section>
+
+          <section class="entry-section" aria-labelledby="receive-basics">
+            <h3 id="receive-basics" class="entry-heading"><Icon name="book" :size="17" />{{ t('rc.sectionBasics') }}</h3>
+            <label class="block text-sm font-medium">{{ t('rc.seriesPick') }}
+              <input v-model="form.series" list="series-list" autocomplete="off" :placeholder="t('rc.seriesPh')" :class="INP" @change="onSeries">
+              <datalist id="series-list"><option v-for="s in series" :key="s.label" :value="s.label" /></datalist>
+              <span class="entry-hint">{{ t('rc.seriesHint') }}</span>
+            </label>
+            <fieldset v-for="prefix in ['title', 'author']" :key="prefix" class="min-w-0">
+              <legend class="mb-2 text-sm font-semibold">
+                {{ t(prefix === 'title' ? 'rc.gTitle' : 'rc.gAuthor') }}
+                <span v-if="prefix === 'title'" class="entry-muted ml-1 text-xs font-normal">({{ t('rc.gTitleHint') }})</span>
+              </legend>
+              <div class="entry-grid entry-grid-three">
+                <label v-for="[key, label, lang] in LANGS" :key="key" class="entry-muted block text-xs font-medium">
+                  <span :lang="lang">{{ label }}</span>
+                  <input v-model="form[`${prefix}_${key}`]" :lang="lang" :name="`${prefix}_${key}`" maxlength="200" :placeholder="EXAMPLE[`${prefix}_${key}`]" :class="INP">
+                </label>
+              </div>
+            </fieldset>
+            <div class="entry-grid">
+              <label class="block text-sm font-medium">{{ t('rc.fLanguage') }}
+                <input v-model="form.publication_language" name="publication_language" maxlength="80" list="receive-languages" :placeholder="t('rc.exLanguage')" :class="INP">
+                <datalist id="receive-languages"><option v-for="[, label] in LANGS" :key="label" :value="label" /></datalist>
+              </label>
+              <label class="block text-sm font-medium">{{ t('rc.fYear') }}<input v-model="form.year" name="year" type="number" min="1" max="9999" inputmode="numeric" placeholder="2015" :class="INP"></label>
+            </div>
+          </section>
+
+          <section class="entry-section" aria-labelledby="receive-details">
+            <h3 id="receive-details" class="entry-heading"><Icon name="clipboard" :size="17" />{{ t('rc.sectionDetails') }}</h3>
+            <div class="entry-grid">
+              <label class="block text-sm font-medium">{{ t('rc.fPublisher') }}<input v-model="form.publisher" lang="en" maxlength="120" placeholder="Shueisha" :class="INP"></label>
+              <label class="block text-sm font-medium">{{ t('rc.fVolume') }}<input v-model="form.volume" maxlength="20" placeholder="1" :class="INP"></label>
             </div>
             <label class="block text-sm font-medium">{{ t('rc.fCover') }}
-              <input v-model="form.cover_url" type="url" inputmode="url" placeholder="https://..." maxlength="500" :class="[INP, 'mt-1.5']">
-              <span class="mt-1 block text-xs font-normal text-ink/60">{{ t('rc.fCoverHint') }}</span>
+              <input v-model="form.cover_url" type="url" inputmode="url" placeholder="https://example.com/cover.jpg" maxlength="500" :class="INP">
+              <span class="entry-hint">{{ t('rc.fCoverHint') }}</span>
             </label>
             <label class="block text-sm font-medium">{{ t('rc.fNotes') }}
-              <textarea v-model="form.notes" rows="2" maxlength="1000" class="mt-1.5 w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm font-medium focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30"></textarea>
+              <textarea v-model="form.notes" rows="2" maxlength="1000" :placeholder="t('rc.exNotes')" :class="[INP, 'min-h-20 resize-y py-2']"></textarea>
             </label>
-          </fieldset>
+          </section>
         </template>
 
-        <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <div class="block text-sm font-medium">{{ t('rc.fQty') }}
-            <div class="mt-1.5 flex items-center gap-1">
-              <button type="button" class="btn !min-h-11 w-11 !px-0" :aria-label="t('rc.dec')" @click="stepForm(-1)"><Icon name="minus" :size="16" :sw="2.5" /></button>
-              <input v-model="form.qty" name="qty" type="number" min="1" :max="MAX_QTY" :aria-label="t('rc.fQty')" :class="[INP, '!px-1 text-center font-bold']">
-              <button type="button" class="btn !min-h-11 w-11 !px-0" :aria-label="t('rc.inc')" @click="stepForm(1)"><Icon name="plus" :size="16" :sw="2.5" /></button>
+        <section class="entry-section entry-stock" aria-labelledby="receive-stock">
+          <h3 id="receive-stock" class="entry-heading"><Icon name="box" :size="17" />{{ t('rc.sectionStock') }}</h3>
+          <div class="entry-grid entry-grid-four">
+            <div class="text-sm font-medium">
+              <label for="receive-quantity">{{ t('rc.fQty') }}</label>
+              <div class="mt-1.5 grid grid-cols-[2.5rem_minmax(0,1fr)_2.5rem] gap-1">
+                <button type="button" class="btn !px-0" :aria-label="t('rc.dec')" :disabled="form.qty === 1" @click="stepForm(-1)"><Icon name="minus" :size="16" :sw="2.5" /></button>
+                <input id="receive-quantity" v-model="form.qty" name="qty" type="number" min="1" :max="MAX_QTY" :class="[INP, 'qty-input !mt-0 !px-1 text-center font-bold']">
+                <button type="button" class="btn !px-0" :aria-label="t('rc.inc')" :disabled="form.qty >= MAX_QTY" @click="stepForm(1)"><Icon name="plus" :size="16" :sw="2.5" /></button>
+              </div>
             </div>
+            <label class="block text-sm font-medium">{{ t('rc.fCost') }}<input v-model="form.cost" name="cost" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" :class="INP"><span class="entry-hint">{{ t('rc.fCostHint') }}</span></label>
+            <label class="block text-sm font-medium">{{ t('rc.fPrice') }}<input v-model="form.price" name="price" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" :class="INP"><span v-if="cur.found" class="entry-hint">{{ t('rc.fPriceHint') }}</span></label>
+            <label class="block text-sm font-medium">{{ t('rc.fShelf') }}
+              <select v-model="form.shelf" name="shelf" :class="INP"><option value="">{{ t('rc.shelfLater') }}</option><option v-for="l in locations" :key="l.id" :value="l.id">{{ l.code }} · {{ l.zone }}</option></select>
+            </label>
           </div>
-          <label class="block text-sm font-medium">{{ t('rc.fCost') }}<input v-model="form.cost" name="cost" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" :class="[INP, 'mt-1.5']"><span class="mt-1 block text-xs font-normal text-ink/60">{{ t('rc.fCostHint') }}</span></label>
-          <label class="block text-sm font-medium">{{ t('rc.fPrice') }}<input v-model="form.price" name="price" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" :class="[INP, 'mt-1.5']"><span v-if="cur.found" class="mt-1 block text-xs font-normal text-ink/60">{{ t('rc.fPriceHint') }}</span></label>
-          <label class="block text-sm font-medium">{{ t('rc.fShelf') }}
-            <select v-model="form.shelf" name="shelf" :class="[INP, 'mt-1.5']"><option value="">{{ t('rc.shelfLater') }}</option><option v-for="l in locations" :key="l.id" :value="l.id">{{ l.code }} · {{ l.zone }}</option></select>
-          </label>
-        </div>
-        <p v-if="formError" role="alert" class="text-sm font-medium text-danger">{{ formError }}</p>
-        <div class="flex justify-end gap-2">
+        </section>
+        <p v-if="formError" role="alert" class="entry-error">{{ formError }}</p>
+        <div class="flex flex-wrap justify-end gap-2">
           <button type="button" class="btn" @click="cur = null">{{ t('action.cancel') }}</button>
           <button type="submit" class="btn btn-primary"><Icon name="plus" :size="16" :sw="2.5" />{{ t('rc.addCart') }}</button>
         </div>
@@ -389,7 +414,7 @@ onBeforeUnmount(() => {
     </aside>
   </div>
 
-  <!-- header search results -->
+  <!-- search results -->
   <section v-if="search && foundState !== 'idle'" class="card p-4">
     <div v-if="foundState === 'loading'" role="status" :aria-label="t('state.loading')" class="space-y-2"><div class="skeleton h-12"></div><div class="skeleton h-12"></div></div>
     <p v-else-if="foundState === 'error'" role="alert" class="text-danger">{{ t('state.errorBody') }}</p>
@@ -412,17 +437,21 @@ onBeforeUnmount(() => {
     <div class="flex items-center gap-3 px-5 py-4">
       <span class="text-primary"><Icon name="history" :size="24" /></span>
       <h2 class="flex-1 text-base font-bold">{{ t('rc.recent') }}</h2>
-      <RouterLink to="/movements" class="flex items-center gap-1 text-sm font-semibold text-primary hover:underline">{{ t('rc.viewAll') }}<Icon name="chevronRight" :size="16" /></RouterLink>
+      <RouterLink to="/movements" class="hidden items-center gap-1 text-sm font-semibold text-primary hover:underline sm:flex">{{ t('rc.viewAll') }}<Icon name="chevronRight" :size="16" /></RouterLink>
+      <button type="button" class="btn gap-1.5 !rounded-full !min-h-9 !px-3.5 !text-[13px]" :disabled="recentStatus === 'loading'" @click="loadRecent()"><Icon name="refresh" :size="16" class="text-primary" />{{ t('rc.refresh') }}</button>
     </div>
     <div v-if="recentStatus === 'loading'" class="space-y-2 px-5 pb-5"><div class="skeleton h-9"></div><div class="skeleton h-9"></div></div>
     <ErrorState v-else-if="recentStatus === 'error'" @retry="loadRecent()" />
     <div v-else-if="recent.items.length" class="overflow-x-auto">
-      <table class="w-full min-w-[560px] text-sm">
-        <thead class="bg-secondary/40"><tr><th v-for="k in ['mv.colDate', 'mv.colItem', 'mv.colQty', 'mv.colBy']" :key="k" scope="col" class="px-5 py-2.5 text-left text-sm font-semibold text-ink/80">{{ t(k) }}</th></tr></thead>
+      <table class="w-full min-w-[680px] text-sm">
+        <thead class="bg-secondary/40"><tr><th v-for="k in ['mv.colDate', 'mv.colItem', 'mv.colQty', 'mv.colBy', 'mv.colNote']" :key="k" scope="col" class="px-5 py-2.5 text-left text-sm font-semibold text-ink/80">{{ t(k) }}</th></tr></thead>
         <tbody>
           <tr v-for="m in recent.items" :key="m.id" class="border-t border-line">
-            <td class="whitespace-nowrap px-5 py-3">{{ fmtDateTime(m.at) }}</td><td class="px-5 py-3 font-medium">{{ movementName(m) }}</td>
-            <td class="px-5 py-3 font-semibold text-success">{{ m.quantity != null ? '+' + num(m.quantity) : '–' }}</td><td class="whitespace-nowrap px-5 py-3">{{ m.operator }}</td>
+            <td class="whitespace-nowrap px-5 py-3">{{ fmtDateTime(m.at) }}</td>
+            <td class="px-5 py-3"><div class="flex items-center gap-3"><Cover :src="m.cover_url" :title="movementName(m)" class="h-14 w-10 shrink-0 rounded-md" /><span class="font-medium">{{ movementName(m) }}</span></div></td>
+            <td class="px-5 py-3"><span v-if="m.quantity != null" class="rounded-full bg-success/12 px-3 py-1 font-semibold text-success">+{{ num(m.quantity) }}</span><span v-else>–</span></td>
+            <td class="whitespace-nowrap px-5 py-3">{{ m.operator }}</td>
+            <td class="px-5 py-3 text-ink/80">{{ m.note || '–' }}</td>
           </tr>
         </tbody>
       </table>
@@ -442,3 +471,59 @@ onBeforeUnmount(() => {
     </div>
   </Teleport>
 </template>
+
+<style scoped>
+.receive-entry {
+  --entry-border: var(--color-line);
+  --entry-muted: var(--color-muted);
+  container-type: inline-size;
+  display: grid;
+  gap: 0.75rem;
+  padding: clamp(0.75rem, 2vw, 1rem);
+  min-width: 0;
+  border: 1px solid var(--entry-border);
+  border-radius: 1.25rem;
+  background: var(--color-surface);
+  color: var(--color-ink);
+  box-shadow: var(--shadow-card);
+}
+
+.entry-hero {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(0.75rem, 2.5vw, 1.25rem);
+  padding: clamp(0.875rem, 2vw, 1.375rem);
+  border: 1px solid color-mix(in srgb, var(--color-primary) 30%, var(--color-line));
+  border-radius: 0.875rem;
+  background: radial-gradient(ellipse at 110% 125%, color-mix(in srgb, var(--color-primary) 28%, transparent), transparent 65%), linear-gradient(120deg, color-mix(in srgb, var(--color-primary) 14%, var(--color-surface)), var(--color-surface) 75%);
+}
+
+.entry-cover {
+  width: clamp(4.25rem, 14cqw, 6.75rem);
+  aspect-ratio: 3 / 4;
+  border-radius: 0.65rem;
+  box-shadow: 0 6px 16px rgb(0 0 0 / 22%);
+}
+
+.entry-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0.625rem;
+  border-radius: 999px;
+  background: var(--color-primary);
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.entry-status { --c: var(--color-muted); background: color-mix(in srgb, var(--c) 16%, var(--color-surface)); color: color-mix(in srgb, var(--c) 75%, var(--color-ink)); }
+.entry-status[data-status="in_stock"] { --c: var(--color-success); }
+.entry-status[data-status="low_stock"] { --c: var(--color-warning); }
+.entry-status[data-status="out_of_stock"] { --c: var(--color-danger); }
+
+.qty-input { appearance: textfield; }
+.qty-input::-webkit-inner-spin-button { appearance: none; }
+
+</style>

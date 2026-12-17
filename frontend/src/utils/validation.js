@@ -4,7 +4,7 @@ export function validPrice(value, max = 99999999.99) {
   return n >= 0 && n <= max && Number(n.toFixed(2)) === n
 }
 
-export function validCover(value) {
+export function validHttpUrl(value) {
   if (typeof value !== 'string') return false
   const url = value.trim()
   if (!url) return true
@@ -15,3 +15,5 @@ export function validCover(value) {
     return false
   }
 }
+
+export const validCover = validHttpUrl

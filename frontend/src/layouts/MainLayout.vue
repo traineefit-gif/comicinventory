@@ -2,19 +2,14 @@
 import { api } from '@/api'
 import { user } from '@/stores/session.js'
 import { computed, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { flags } from '@/utils/icons.js'
 import { getLang, setLang, t } from '@/i18n'
-import { search } from '@/stores/search.js'
-import { scanTarget } from '@/stores/scan.js'
-import { ISBN_RE, normIsbn } from '@/utils/bookCode.js'
-import CameraScanner from '@/components/CameraScanner.vue'
 import { theme, toggleTheme } from '@/stores/theme.js'
 import Icon from '@/components/Icon.vue'
 import NavMenu from '@/layouts/NavMenu.vue'
 
 const route = useRoute()
-const router = useRouter()
 const name = computed(() => user.value?.name || '')
 const loggingOut = ref(false)
 const logoutError = ref(false)
@@ -26,35 +21,7 @@ async function logout() {
 }
 const langs = [['en', 'English'], ['ja', '日本語'], ['th', 'ภาษาไทย']]
 const drawer = ref(false)
-const camera = ref(false)
-function detected(value) {
-  camera.value = false
-  if (scanTarget.value) {
-    scanTarget.value.onDetect(value)
-    return
-  }
-  const code = value.trim()
-  const isbn = normIsbn(code)
-  if (ISBN_RE.test(isbn)) {
-    search.value = isbn
-    router.push('/books')
-  } else {
-    search.value = code
-    if (route.path === '/reports' || route.path === '/') router.push('/books')
-  }
-}
-
-// the box keeps what was typed; the shared search term is trimmed
-const raw = ref(search.value)
-watch(raw, (v) => { search.value = v.trim() })
-watch(search, (v) => { if (v !== raw.value.trim()) raw.value = v }) // cleared or set by a page (e.g. a scanned code)
-watch(() => route.path, () => { drawer.value = false; camera.value = false })
-function submitSearch() {
-  search.value = raw.value.trim()
-  if (!search.value) return
-  if (route.path === '/') document.getElementById('books-heading')?.scrollIntoView({ block: 'start' })
-  else if (route.path === '/reports') router.push('/books')
-}
+watch(() => route.path, () => { drawer.value = false })
 </script>
 
 <template>
@@ -76,19 +43,6 @@ function submitSearch() {
     <div class="md:pl-[5.25rem] lg:pl-60">
       <header class="mx-auto flex max-w-[1480px] flex-wrap items-center gap-2.5 px-4 pt-3 sm:px-5">
         <button type="button" class="btn menu-btn w-10 !px-0 md:hidden" :aria-label="t('nav.open')" @click="drawer = true"><Icon name="menu" /></button>
-        <form role="search" class="order-3 flex w-full min-w-0 items-center gap-2 sm:order-none sm:w-auto sm:max-w-xl sm:flex-1" @submit.prevent="submitSearch">
-          <div class="relative min-w-0 flex-1">
-            <span class="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-muted"><Icon name="search" /></span>
-            <input id="search" v-model="raw" type="search" :aria-label="t('search.label')" :placeholder="t(route.path === '/' ? 'dash.search' : 'search.placeholder')"
-              class="h-10 w-full rounded-xl border border-line bg-surface pl-11 pr-3 text-sm shadow-sm placeholder:text-muted focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30">
-          </div>
-          <button type="submit" class="btn btn-primary !min-h-10 shrink-0 gap-1.5 !px-3" :aria-label="t('nav.search')">
-            <Icon name="search" :size="17" /><span class="hidden sm:inline">{{ t('nav.search') }}</span>
-          </button>
-          <button type="button" class="btn !min-h-10 shrink-0 gap-2 !px-3 text-primary" :aria-label="t('cam.btn')" :title="t('cam.btn')" @click="camera = true">
-            <Icon name="camera" :size="18" /><span class="hidden text-sm sm:inline">{{ t('cam.short') }}</span>
-          </button>
-        </form>
         <div class="ml-auto flex items-center gap-2 sm:gap-3">
           <div class="relative inline-flex items-center rounded-xl border border-line bg-surface shadow-sm">
             <span aria-hidden="true" class="pointer-events-none absolute left-2.5 block h-3.5 w-5 overflow-hidden rounded-sm" v-html="flags[getLang()]"></span>
@@ -102,7 +56,6 @@ function submitSearch() {
           </button>
         </div>
       </header>
-      <CameraScanner v-if="camera" :mode="scanTarget?.books ? 'book' : 'barcode'" @close="camera = false" @detect="detected" />
       <main class="mx-auto max-w-[1480px] space-y-4 px-4 pb-5 pt-3 sm:px-5">
         <slot />
       </main>

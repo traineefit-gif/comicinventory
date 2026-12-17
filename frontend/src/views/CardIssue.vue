@@ -10,7 +10,6 @@ import { api } from '@/api'
 import { t } from '@/i18n'
 import { search } from '@/stores/search.js'
 import { useItemSearch } from '@/composables/useItemSearch.js'
-import { useScanButton } from '@/stores/scan.js'
 import { fmtDateTime, num } from '@/utils/format.js'
 import Cover from '@/components/Cover.vue'
 import Icon from '@/components/Icon.vue'
@@ -20,9 +19,7 @@ const NOTE_MAX = 100
 const INP = 'h-11 w-full rounded-xl border border-line bg-surface px-3 text-sm font-medium focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30'
 const money = (n) => Number(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
-const { found, state, reset, focus } = useItemSearch('cards')
-// camera button next to the top search box: the scanned code is searched like typed text
-useScanButton((code) => { search.value = code; focus() }, { books: false })
+const { found, state, reset } = useItemSearch('cards')
 const card = ref(null)
 const busy = ref(false)
 const msg = reactive({ text: '', tone: 'ok' })
@@ -66,10 +63,6 @@ onMounted(loadRecent)
     <h1 class="flex items-center gap-2 text-2xl font-bold"><Icon name="scan" :size="28" />{{ t('nav.issue') }}</h1>
   </div>
   <p v-if="msg.text" role="status" aria-live="polite" class="rounded-xl px-4 py-3 text-sm font-medium" :class="msgClass">{{ msg.text }}</p>
-
-  <section v-if="!card" class="card flex flex-wrap items-center justify-center gap-3 px-6 py-8">
-    <button type="button" class="btn btn-primary !min-h-12 gap-2 px-8" @click="focus()"><Icon name="search" :size="20" />{{ t('rc.searchBtn') }}</button>
-  </section>
 
   <section v-if="search && state !== 'idle'" class="card p-4">
     <div v-if="state === 'loading'" role="status" :aria-label="t('state.loading')" class="space-y-2"><div class="skeleton h-12"></div><div class="skeleton h-12"></div></div>

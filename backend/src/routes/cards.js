@@ -10,7 +10,8 @@ export const router = Router()
 router.get('/', async (req, res) => {
   res.json(await stockList(req, {
     base: CARDS_BASE,
-    search: (p) => `title ILIKE ${p} OR coalesce(subtitle, '') ILIKE ${p} OR array_to_string(categories, ' ') ILIKE ${p} OR card_code ILIKE ${p}`,
+    search: (p) => `title ILIKE ${p} OR coalesce(subtitle, '') ILIKE ${p} OR array_to_string(categories, ' ') ILIKE ${p} OR card_code ILIKE ${p}
+      OR coalesce(set_code, '') ILIKE ${p} OR coalesce(set_name, '') ILIKE ${p}`,
     orders: { latest: 'id DESC', title: 'title, id', quantity: 'quantity ASC NULLS FIRST, id' },
   }))
 })
@@ -68,6 +69,7 @@ router.post('/receive', async (req, res) => {
     if (!id && !title) throw new HttpError(400, 'card_id or new_card.title required')
     return {
       id, title, subtitle: text(it.new_card?.subtitle) || null, cover: coverUrl(it.new_card?.cover_url),
+      setId: id || it.new_card?.card_set_id == null || it.new_card.card_set_id === '' ? null : toId(it.new_card.card_set_id),
       collection: id ? null : collectionFields(it.new_card?.collection), assessment: assessmentFields(it.assessment),
     }
   })
@@ -102,11 +104,12 @@ router.post('/receive', async (req, res) => {
           [name, it.subtitle, details.category ? [details.category] : [], it.cover, details.nameTh, details.nameEn,
             details.nameJp, details.set, details.number, details.rarity, details.language, details.photo])).rows[0].id
         if (details.photo && !it.cover) await c.query('UPDATE "MD_cards" SET cover_url = $1 WHERE id = $2', ['/api/cards/' + id + '/image', id])
+        if (it.setId) await c.query('UPDATE "MD_cards" SET card_set_id = $1 WHERE id = $2', [it.setId, id])
         newCards++
       } else {
         id = (await c.query(
-          `INSERT INTO "MD_cards" (title, subtitle, categories, cover_url, quantity_on_hand) VALUES ($1, $2, '{}', $3, 0) RETURNING id`,
-          [it.title, it.subtitle, it.cover])).rows[0].id
+          `INSERT INTO "MD_cards" (title, subtitle, categories, cover_url, quantity_on_hand, card_set_id) VALUES ($1, $2, '{}', $3, 0, $4) RETURNING id`,
+          [it.title, it.subtitle, it.cover, it.setId])).rows[0].id
         newCards++
       }
       const receiptItem = await c.query(
@@ -169,6 +172,16 @@ router.get('/issues/recent', async (req, res) => {
        FROM "TD_stock_movements" m JOIN "MD_cards" c ON c.id = m.card_id
       WHERE m.activity = 'issue' ORDER BY m.occurred_at DESC, m.id DESC LIMIT $1`, [limit])
   res.json({ items: rows })
+})
+
+// put a card in a set (or take it out with card_set_id null)
+router.patch('/:id/set', async (req, res) => {
+  const id = toId(req.params.id)
+  const v = req.body?.card_set_id
+  const setId = v == null || v === '' ? null : toId(v)
+  const r = await query('UPDATE "MD_cards" SET card_set_id = $1, updated_at = now() WHERE id = $2', [setId, id])
+  if (!r.rowCount) throw new HttpError(404, 'not found')
+  res.json((await query(`SELECT * FROM (${CARDS_BASE}) x WHERE id = $1`, [id])).rows[0])
 })
 
 router.delete('/:id', async (req, res) => {

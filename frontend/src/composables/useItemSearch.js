@@ -25,5 +25,5 @@ export function useItemSearch(kind) {
     onCleanup(() => { clearTimeout(timer); ctrl.abort() })
   }, { immediate: true })
   const reset = () => { search.value = ''; found.value = []; state.value = 'idle' }
-  return { found, state, reset, focus: () => document.getElementById('search')?.focus() }
+  return { found, state, reset }
 }

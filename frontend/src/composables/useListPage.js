@@ -4,15 +4,15 @@ import { search } from '@/stores/search.js'
 import { useLoader } from '@/composables/useLoader.js'
 
 // Shared state of the paginated list pages (books, cards, sets, locations):
-// sort / status tab / page / grid-or-list view, reloading when any of them or the search box changes.
-export function useListPage({ fetcher, limit, sort: defaultSort, viewKey, status: defaultStatus = 'all' }) {
+// sort / status tab / page / grid-or-list view, reloading when a list filter changes.
+export function useListPage({ fetcher, limit, sort: defaultSort, viewKey, status: defaultStatus = 'all', searchTerm = search }) {
   const sort = ref(defaultSort)
   const status = ref(defaultStatus)
   const page = ref(1)
   const zone = ref('all')
   const view = ref(preference(viewKey) === 'list' ? 'list' : 'grid')
 
-  const loader = useLoader((signal) => fetcher({ search: search.value, sort: sort.value, page: page.value, limit, status: status.value, zone: zone.value }, signal))
+  const loader = useLoader((signal) => fetcher({ search: searchTerm.value, sort: sort.value, page: page.value, limit, status: status.value, zone: zone.value }, signal))
   const items = computed(() => loader.data.value?.items ?? [])
   const total = computed(() => loader.data.value?.total ?? 0)
   const counts = ref(null)
@@ -26,7 +26,7 @@ export function useListPage({ fetcher, limit, sort: defaultSort, viewKey, status
     }
   })
   watch(view, (v) => setPreference(viewKey, v))
-  watch(search, () => { page.value = 1; loader.load(250) })
+  watch(searchTerm, () => { page.value = 1; loader.load(250) })
 
   loader.load()
   return {

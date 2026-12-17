@@ -1,5 +1,5 @@
 import { setQuantity } from '../lib/book-quantity.js'
-import { coverUrl, issueFields, money, receiptItems, text, numeric } from '../lib/validation.js'
+import { coverUrl, httpUrl, issueFields, money, receiptItems, text, numeric } from '../lib/validation.js'
 import { Router } from 'express'
 import { query, tx } from '../db.js'
 import { booksBase, BOOKS_BASE } from '../lib/inventory-queries.js'
@@ -62,7 +62,8 @@ router.post('/shelve', async (req, res) => {
 router.get('/', async (req, res) => {
   res.json(await stockList(req, {
     base: BOOKS_BASE,
-    search: (p) => `title ILIKE ${p} OR author ILIKE ${p} OR isbn ILIKE ${p}`,
+    search: (p) => `title_th ILIKE ${p} OR title_en ILIKE ${p} OR title_jp ILIKE ${p}
+      OR author_th ILIKE ${p} OR author_en ILIKE ${p} OR author_jp ILIKE ${p} OR isbn ILIKE ${p}`,
     orders: { latest: 'id DESC', title: 'title, volume NULLS LAST, id', quantity: 'quantity ASC NULLS FIRST, id' },
   }))
 })
@@ -168,14 +169,16 @@ router.post('/receive', async (req, res) => {
         const names = [nb.title_en, nb.title_th, nb.title_jp].map((s) => String(s ?? '').trim())
         if (!names.some(Boolean)) throw new HttpError(400, `${it.isbn ?? 'new book'}: a title in at least one language is required`)
         const year = optYear(nb.publication_year), notes = optNotes(nb.notes)
+        const language = text(nb.publication_language, 80) || null
+        const website = httpUrl(nb.website_url, 'website_url')
         // join the series with the same English title, or start a new one
         let setId = names[0] ? (await c.query('SELECT id FROM "MD_book_sets" WHERE lower(title_en) = lower($1) LIMIT 1', [names[0]])).rows[0]?.id : null
         setId ??= (await c.query('INSERT INTO "MD_book_sets" (title_en, title_th, title_jp) VALUES ($1, $2, $3) RETURNING id', names.map((s) => s || null))).rows[0].id
         book = (await c.query(
-          `INSERT INTO "MD_books" (book_set_id, isbn, title_en, title_th, title_jp, author_en, author_th, author_jp, publisher, volume_label, cover_url, publication_year, notes, price_thb)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NULL) RETURNING id, price_thb`,
+          `INSERT INTO "MD_books" (book_set_id, isbn, title_en, title_th, title_jp, author_en, author_th, author_jp, publisher, volume_label, cover_url, publication_year, notes, publication_language, website_url, price_thb)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,NULL) RETURNING id, price_thb`,
           [setId, it.isbn, names[0] || null, names[1] || null, names[2] || null,
-            nb.author_en || null, nb.author_th || null, nb.author_jp || null, nb.publisher || null, nb.volume_label || null, nb.cover_url || null, year, notes],
+            nb.author_en || null, nb.author_th || null, nb.author_jp || null, nb.publisher || null, nb.volume_label || null, nb.cover_url || null, year, notes, language, website],
         )).rows[0]
         newBooks++
       }
@@ -294,6 +297,8 @@ router.patch('/:id', async (req, res) => {
   }
   if (body.isbn !== undefined) set.isbn = optIsbn(body.isbn)
   if (body.publication_year !== undefined) set.publication_year = optYear(body.publication_year)
+  if (body.publication_language !== undefined) set.publication_language = text(body.publication_language, 80) || null
+  if (body.website_url !== undefined) set.website_url = httpUrl(body.website_url, 'website_url')
   if (body.notes !== undefined) set.notes = optNotes(body.notes)
   let price
   if (body.price !== undefined && body.price !== '' && body.price !== null) {

@@ -18,7 +18,7 @@ export const DB_POOL_MAX = integer('DB_POOL_MAX', process.env.VERCEL ? 3 : 10, 1
 export const SESSION_MAX_MS = integer('SESSION_MAX_HOURS', 720, 1, 8760) * 3600000
 export const SESSION_IDLE_MS = integer('SESSION_IDLE_HOURS', 168, 1, 8760) * 3600000
 export const LOW_STOCK_MAX = integer('LOW_STOCK_MAX', 5, 0, 2147483647)
-export const BOOK_LOW_STOCK_MAX = integer('BOOK_LOW_STOCK_MAX', 1, 0, 2147483647)
+export const BOOK_LOW_STOCK_MAX = integer('BOOK_LOW_STOCK_MAX', 2, 0, 2147483647)
 // "off" skips the Open Library lookup on the receive page
 export const BOOK_API_ENABLED = process.env.BOOK_API !== 'off'
 // AI fills in title / author / publisher of a book that is new to the shop (receive page).

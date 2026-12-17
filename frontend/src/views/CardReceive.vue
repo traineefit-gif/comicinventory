@@ -3,10 +3,10 @@ import { MAX_QTY, useReceiptCart } from '@/composables/useReceiptCart.js'
 import { validPrice, validCover } from '@/utils/validation.js'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { api } from '@/api'
+import { useRoute } from 'vue-router'
 import { t } from '@/i18n'
 import { search } from '@/stores/search.js'
 import { useItemSearch } from '@/composables/useItemSearch.js'
-import { useScanButton } from '@/stores/scan.js'
 import { baht, num } from '@/utils/format.js'
 import Cover from '@/components/Cover.vue'
 import CardPricePanel from '@/components/CardPricePanel.vue'
@@ -20,9 +20,7 @@ import { recognizedGame } from '@/utils/cardMarket.js'
 const INP = 'h-11 w-full rounded-xl border border-line bg-surface px-3 text-sm font-medium focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30'
 const SMALL = 'h-10 rounded-lg border border-line bg-surface px-2 text-sm font-semibold focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30'
 
-const { found, state, reset, focus } = useItemSearch('cards')
-// camera button next to the top search box: the scanned code is searched like typed text
-useScanButton((code) => { search.value = code; focus() }, { books: false })
+const { found, state, reset } = useItemSearch('cards')
 const { cart, totals, validPrices, cartError, step, onCartInput, onCartChange } = useReceiptCart('cards')
 const card = ref(null) // existing card being filled in
 const adding = ref(true)
@@ -31,7 +29,7 @@ const busy = ref(false)
 const result = ref(null)
 const msg = reactive({ text: '', tone: 'ok' })
 const emptyCollection = () => ({ name_th: '', name_en: '', name_jp: '', category: '', set_name: '', card_number: '', rarity: '', language: '', photo: null })
-const form = reactive({ name: '', subtitle: '', cover_url: '', qty: 1, cost: 0, price: '', shelf: '', collection: emptyCollection(), assessment: null })
+const form = reactive({ name: '', subtitle: '', cover_url: '', qty: 1, cost: 0, price: '', shelf: '', collection: emptyCollection(), assessment: null, card_set_id: '' })
 const receiveForm = ref(null)
 const photoInput = ref(null)
 const cameraOpen = ref(false)
@@ -48,7 +46,7 @@ function pick(c) {
   const inCart = cart.value.find((i) => i.cardId === c.id)
   if (inCart) { inCart.qty = Math.min(MAX_QTY, inCart.qty + 1); return say(t('cd.inCart'), 'ok') }
   card.value = c; adding.value = false
-  Object.assign(form, { qty: 1, cost: '', price: c.price ?? '', shelf: c.location_id ?? '', collection: emptyCollection(), assessment: null })
+  Object.assign(form, { qty: 1, cost: '', price: c.price ?? '', shelf: c.location_id ?? '', collection: emptyCollection(), assessment: null, card_set_id: '' })
 }
 function addNew() {
   cancelAnalysis()
@@ -58,7 +56,8 @@ function addNew() {
 
 function resetDraft() {
   card.value = null; adding.value = true
-  Object.assign(form, { name: '', subtitle: '', cover_url: '', qty: 1, cost: 0, price: '', shelf: '', collection: emptyCollection(), assessment: null })
+  Object.assign(form, { name: '', subtitle: '', cover_url: '', qty: 1, cost: 0, price: '', shelf: '', collection: emptyCollection(), assessment: null, card_set_id: presetSet })
+  onCardSet()
 }
 const titleKey = value => value.trim().toLowerCase()
 const collectionIdentity = entry => [entry.category, entry.set_name, entry.card_number, entry.rarity, entry.language].map(titleKey).join('|')
@@ -170,6 +169,18 @@ async function adoptPrice({ price, assessment }) {
 const close = () => { cancelAnalysis(); resetDraft() }
 const stepQty = (d) => { form.qty = Math.min(MAX_QTY, Math.max(1, (+form.qty || 1) + d)) }
 
+// /cards/receive?set=ID (from the card sets page) preselects that set for new cards
+const presetSet = /^\d+$/.test(String(useRoute().query.set ?? '')) ? String(useRoute().query.set) : ''
+// card sets for the new-card form; picking one fills the game and set code when they are empty
+const cardSets = ref([])
+const setLabel = (s) => (s ? [s.game, s.code, s.name].filter(Boolean).join(' · ') : '')
+function onCardSet() {
+  const s = cardSets.value.find((x) => String(x.id) === String(form.card_set_id))
+  if (!s) return
+  if (!form.collection.category) form.collection.category = s.game
+  if (!form.collection.set_name) form.collection.set_name = s.code
+}
+
 function addToCart() {
   if (analysing.value || busy.value) return
   const qty = Number(form.qty), cost = parseFloat(form.cost), price = parseFloat(form.price)
@@ -190,7 +201,7 @@ function addToCart() {
     if (dup) Object.assign(dup, { ...base, qty: Math.min(MAX_QTY, dup.qty + qty) })
     else cart.value.unshift({ ...base, cardId: null, title, subtitle, cover_url: form.cover_url.trim() ||
       (collection.photo ? 'data:image/jpeg;base64,' + collection.photo : null), oldPrice: null, stock: 0,
-      isNew: true, nc: { title, subtitle, cover_url: form.cover_url.trim(), collection } })
+      isNew: true, setLabel: setLabel(cardSets.value.find((x) => String(x.id) === String(form.card_set_id))), nc: { title, subtitle, cover_url: form.cover_url.trim(), collection, card_set_id: form.card_set_id || null } })
   }
   say(t('cd.cartAdded', { name: title, n: qty }), 'ok')
   close()
@@ -225,6 +236,8 @@ let ctrl = null
 onMounted(() => {
   ctrl = new AbortController()
   api.activeLocations(ctrl.signal).then((rows) => { locations.value = rows }).catch(() => {})
+  api.cardSetOptions(ctrl.signal).then((rows) => { cardSets.value = rows; if (presetSet && adding.value) onCardSet() }).catch(() => {})
+  if (presetSet) addNew()
 })
 onBeforeUnmount(() => { ctrl?.abort(); cancelAnalysis() })
 </script>
@@ -235,7 +248,6 @@ onBeforeUnmount(() => { ctrl?.abort(); cancelAnalysis() })
       <h1 class="flex items-center gap-2 text-2xl font-bold"><Icon name="scan" :size="28" />{{ t('nav.receive') }}</h1>
       <p class="mt-1 text-sm text-ink/70">{{ t('cd.scanReceiveHint') }}</p>
     </div>
-    <button type="button" class="btn !min-h-10" @click="focus()"><Icon name="search" :size="16" />{{ t('rc.searchBtn') }}</button>
   </div>
   <p v-if="msg.text" role="status" aria-live="polite" class="rounded-xl px-4 py-3 text-sm font-medium" :class="msgClass">{{ msg.text }}</p>
 
@@ -295,6 +307,9 @@ onBeforeUnmount(() => { ctrl?.abort(); cancelAnalysis() })
             <label class="block text-sm font-medium">{{ t('cd.name') }} <span class="text-danger">*</span><input v-model="form.name" maxlength="150" data-autofocus :class="[INP, 'mt-1.5']"></label>
             <label class="block text-sm font-medium">{{ t('cd.subtitle') }}<input v-model="form.subtitle" maxlength="150" :class="[INP, 'mt-1.5']"></label>
           </div>
+          <label class="block text-sm font-medium">{{ t('cs.pick') }}
+            <select v-model="form.card_set_id" :class="[INP, 'mt-1.5']" @change="onCardSet"><option value="">{{ t('cs.none') }}</option><option v-for="cs in cardSets" :key="cs.id" :value="String(cs.id)">{{ setLabel(cs) }}</option></select>
+          </label>
           <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             <label v-for="field in [
               ['name_th', 'cd.nameTh', 150], ['name_en', 'cd.nameEn', 150], ['name_jp', 'cd.nameJp', 150],

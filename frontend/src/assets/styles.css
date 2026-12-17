@@ -156,3 +156,41 @@ body {
   .sticker span { font-size: 10pt; }
   .sticker small { font-size: 8pt; }
 }
+
+/* Book entry/edit forms (Receive, ItemDetail edit) */
+.entry-form { container-type: inline-size; --entry-border: var(--color-line); --entry-muted: var(--color-muted); }
+.entry-section {
+  display: grid;
+  min-width: 0;
+  gap: 0.875rem;
+  padding: 0.875rem;
+  border: 1px solid var(--entry-border);
+  border-radius: 0.875rem;
+  background: color-mix(in srgb, var(--color-bg) 70%, var(--color-surface));
+}
+
+.entry-heading { display: flex; align-items: center; gap: 0.5rem; font-size: 0.875rem; font-weight: 700; }
+.entry-heading svg { color: var(--color-primary); }
+.entry-stock { background: color-mix(in srgb, var(--color-primary) 6%, var(--color-surface)); border-color: color-mix(in srgb, var(--color-primary) 30%, var(--color-line)); }
+.entry-grid { display: grid; gap: 0.75rem; grid-template-columns: minmax(0, 1fr); }
+.entry-muted, .entry-hint { color: var(--entry-muted); }
+.entry-hint { display: block; margin-top: 0.25rem; font-size: 0.75rem; font-weight: 400; }
+.entry-error { color: var(--color-danger); font-size: 0.875rem; font-weight: 500; }
+
+.entry-input {
+  display: block;
+  border: 1px solid var(--color-line);
+  background: var(--color-surface);
+  color: var(--color-ink);
+}
+
+.entry-input::placeholder { color: color-mix(in srgb, var(--color-muted) 75%, transparent); }
+.entry-input:focus-visible { border-color: var(--color-primary); outline: 2px solid color-mix(in srgb, var(--color-primary) 35%, transparent); outline-offset: 0; }
+@container (min-width: 26rem) {
+  .entry-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .entry-grid-three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@container (min-width: 46rem) {
+  .entry-grid-four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}

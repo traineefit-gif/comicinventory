@@ -25,7 +25,7 @@ import SortSelect from '@/components/SortSelect.vue'
 import ViewToggle from '@/components/ViewToggle.vue'
 
 const SORTS = [['latest', 'sort.latest'], ['title', 'sort.setTitle'], ['quantity', 'sort.quantity']]
-const list = useListPage({ fetcher: (p, signal) => api.listSets(p, signal), limit: 10, sort: 'title', viewKey: 'view:sets' })
+const list = useListPage({ fetcher: (p, signal) => api.listSets(p, signal), limit: 20, sort: 'title', viewKey: 'view:sets' })
 const stats = useLoader((signal) => api.setsSummary(signal))
 stats.load()
 const refresh = () => { list.reload(); stats.load() }

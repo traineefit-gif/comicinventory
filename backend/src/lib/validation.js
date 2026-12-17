@@ -11,14 +11,16 @@ export function text(value, max = 300) {
   return value.trim()
 }
 
-export function coverUrl(value) {
+export function httpUrl(value, field) {
   const url = text(value, 2048)
   if (!url) return null
   if (!/^https?:\/\/\S+$/i.test(url) || !URL.canParse(url) || new URL(url).username || new URL(url).password) {
-    throw new HttpError(400, 'invalid cover_url')
+    throw new HttpError(400, `invalid ${field}`)
   }
   return url
 }
+
+export const coverUrl = value => httpUrl(value, 'cover_url')
 
 export function money(value, max = 99999999.99) {
   const n = numeric(value)

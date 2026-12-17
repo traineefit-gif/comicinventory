@@ -10,9 +10,13 @@ const stats = useLoader((signal) => api.summary(signal))
 stats.load()
 
 const loading = computed(() => stats.status.value === 'loading')
-const books = computed(() => stats.data.value?.books)
+// "Stock total" = books whose stock has been counted, so the four cards add up (uncounted books live on the stock count page).
+const books = computed(() => {
+  const b = stats.data.value?.books
+  return b && { ...b, counted: b.total - (b.not_counted ?? 0) }
+})
 const metrics = [
-  { tone: 'primary', field: 'total', label: 'books.title', filter: 'all' },
+  { tone: 'primary', field: 'counted', label: 'stat.stockTotal', filter: 'all' },
   { tone: 'success', field: 'in_stock', label: 'stat.in', filter: 'in_stock' },
   { tone: 'warning', field: 'low_stock', label: 'stat.low', filter: 'low_stock' },
   { tone: 'danger', field: 'out_of_stock', label: 'stat.out', filter: 'out_of_stock' },
