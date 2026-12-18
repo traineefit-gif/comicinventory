@@ -2,7 +2,7 @@
 import { computed, reactive, ref } from 'vue'
 import { api } from '@/api'
 import { t } from '@/i18n'
-import { baht, fmtDateTime, num } from '@/utils/format.js'
+import { baht, fmtYmdHm, num } from '@/utils/format.js'
 import { useLoader } from '@/composables/useLoader.js'
 import ErrorState from '@/components/ErrorState.vue'
 import Icon from '@/components/Icon.vue'
@@ -65,7 +65,7 @@ const sel = 'h-10 rounded-xl border border-line bg-surface px-3 pr-2 text-sm fon
       <h1 class="flex items-center gap-2 text-2xl font-bold"><Icon name="box" :size="26" />{{ t('nav.shopee') }}</h1>
       <p class="mt-1 text-sm text-ink/70">{{ t('sp.subtitle') }}</p>
     </div>
-    <p v-if="summary.data.value?.last_sync_at" class="ml-auto flex items-center gap-1.5 text-xs text-ink/60"><Icon name="refresh" :size="14" />{{ t('sp.lastSync') }} {{ fmtDateTime(summary.data.value.last_sync_at) }}</p>
+    <p v-if="summary.data.value?.last_sync_at" class="ml-auto flex items-center gap-1.5 text-xs text-ink/60"><Icon name="refresh" :size="14" />{{ t('sp.lastSync') }} {{ fmtYmdHm(summary.data.value.last_sync_at) }}</p>
   </div>
 
   <div class="grid grid-cols-1 gap-4 min-[480px]:grid-cols-2 xl:grid-cols-4">
@@ -113,7 +113,7 @@ const sel = 'h-10 rounded-xl border border-line bg-surface px-3 pr-2 text-sm fon
         <tbody>
           <template v-for="o in items" :key="o.order_sn">
             <tr class="cursor-pointer border-b border-line align-top last:border-0 hover:bg-secondary/20" :class="open === o.order_sn ? 'bg-secondary/30' : ''" @click="toggle(o.order_sn)">
-              <td class="whitespace-nowrap px-4 py-3 text-ink/80">{{ o.ordered_at ? fmtDateTime(o.ordered_at) : '–' }}</td>
+              <td class="whitespace-nowrap px-4 py-3 text-ink/80">{{ o.ordered_at ? fmtYmdHm(o.ordered_at) : '–' }}</td>
               <td class="px-4 py-3">
                 <p class="font-mono text-xs font-semibold">{{ o.order_sn }}</p>
                 <p class="mt-0.5 flex flex-wrap gap-1 text-xs">
@@ -176,7 +176,7 @@ const sel = 'h-10 rounded-xl border border-line bg-surface px-3 pr-2 text-sm fon
                         <li v-for="(h, i) in o.history" :key="i" class="flex items-center gap-2">
                           <span class="size-2 shrink-0 rounded-full" :class="STATUS[h.status]?.cls ?? 'bg-slate-500'"></span>
                           <span class="flex-1">{{ t(STATUS[h.status]?.key ?? 'sp.st.other') }}</span>
-                          <span class="text-ink/60 tabular-nums">{{ fmtDateTime(h.at) }}</span>
+                          <span class="text-ink/60 tabular-nums">{{ fmtYmdHm(h.at) }}</span>
                         </li>
                       </ol>
                     </div>

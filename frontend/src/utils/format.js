@@ -5,3 +5,4 @@ export const dayKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(
 export const today = () => dayKey(new Date())
 export const num = (n) => Number(n ?? 0).toLocaleString()
 export const baht = (n) => '฿' + Number(n ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+export const fmtYmdHm = (iso) => { const d = new Date(iso); return `${dayKey(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}` }
