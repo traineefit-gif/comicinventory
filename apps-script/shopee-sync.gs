@@ -11,15 +11,19 @@
  *       SYNC_KEY  the same value as SHOPEE_SYNC_KEY on the server (at least 32 characters)
  *  3. Run `syncShopeeOrders` once and allow the permissions it asks for.
  *  4. Run `installTrigger` once: it then runs every 10 minutes by itself.
+ *     The first runs fetch all older Shopee emails, about 4.5 minutes of work per run.
  *
  * Each synced thread gets the Gmail label "ComicInventory/Synced", so it is not sent again.
  * To re-send everything, remove that label from the threads (the server ignores duplicates).
  */
 
-var SEARCH = 'from:info@mail.shopee.co.th "หมายเลขคำสั่งซื้อ" -label:comicinventory-synced newer_than:60d';
+// Every Shopee email not yet synced, any age. The server skips anything that is not an order.
+var SEARCH = 'from:info@mail.shopee.co.th -label:comicinventory-synced';
 var LABEL = 'ComicInventory/Synced';
-var THREADS_PER_RUN = 30;
-var EMAILS_PER_REQUEST = 5; // keeps each request well under the server's 4 MB limit
+var THREADS_PER_PAGE = 50;
+var EMAILS_PER_REQUEST = 5;
+var TIME_BUDGET_MS = 4.5 * 60 * 1000; // Apps Script stops a run at 6 minutes; the next run carries on
+var PAUSE_MS = 2100;                    // the server accepts about 30 requests a minute from the script
 
 function syncShopeeOrders() {
   var props = PropertiesService.getScriptProperties();
@@ -27,30 +31,49 @@ function syncShopeeOrders() {
   var key = props.getProperty('SYNC_KEY');
   if (!apiUrl || !key) throw new Error('Set API_URL and SYNC_KEY in Project Settings → Script properties');
 
+  var started = Date.now();
   var label = GmailApp.getUserLabelByName(LABEL) || GmailApp.createLabel(LABEL);
-  var threads = GmailApp.search(SEARCH, 0, THREADS_PER_RUN);
-  var totals = { saved: 0, duplicate: 0, skipped: 0 };
+  var totals = { threads: 0, saved: 0, duplicate: 0, skipped: 0 };
+  var outOfTime = false;
 
-  threads.forEach(function (thread) {
-    var emails = thread.getMessages().map(function (m) {
-      return { id: m.getId(), date: m.getDate().toISOString(), subject: m.getSubject(), body: m.getBody() };
-    });
-    for (var i = 0; i < emails.length; i += EMAILS_PER_REQUEST) {
-      var res = UrlFetchApp.fetch(apiUrl, {
-        method: 'post',
-        contentType: 'application/json',
-        headers: { 'X-Sync-Key': key },
-        payload: JSON.stringify({ emails: emails.slice(i, i + EMAILS_PER_REQUEST) }),
-        muteHttpExceptions: true,
+  // synced threads get the label and drop out of the search, so always read the first page again
+  while (!outOfTime) {
+    var threads = GmailApp.search(SEARCH, 0, THREADS_PER_PAGE);
+    if (!threads.length) break;
+    for (var t = 0; t < threads.length; t++) {
+      if (Date.now() - started > TIME_BUDGET_MS) { outOfTime = true; break; }
+      var emails = threads[t].getMessages().map(function (m) {
+        // styles are most of the size and the server does not need them
+        var body = m.getBody().replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<head[\s\S]*?<\/head>/i, '');
+        return { id: m.getId(), date: m.getDate().toISOString(), subject: m.getSubject(), body: body };
       });
-      var code = res.getResponseCode();
-      if (code !== 200) throw new Error('Comic Inventory API returned ' + code + ': ' + res.getContentText().slice(0, 200));
-      var r = JSON.parse(res.getContentText());
-      totals.saved += r.saved; totals.duplicate += r.duplicate; totals.skipped += r.skipped;
+      for (var i = 0; i < emails.length; i += EMAILS_PER_REQUEST) {
+        var r = post_(apiUrl, key, emails.slice(i, i + EMAILS_PER_REQUEST));
+        totals.saved += r.saved; totals.duplicate += r.duplicate; totals.skipped += r.skipped;
+      }
+      threads[t].addLabel(label); // only after every email in the thread was accepted
+      totals.threads++;
     }
-    thread.addLabel(label); // only after every email in the thread was accepted
-  });
-  Logger.log('Threads: %s · saved %s · already synced %s · not an order %s', threads.length, totals.saved, totals.duplicate, totals.skipped);
+  }
+  Logger.log('Threads %s · saved %s · already synced %s · not an order %s%s', totals.threads, totals.saved, totals.duplicate, totals.skipped,
+    outOfTime ? ' · more left: run again (the trigger does it every 10 minutes)' : ' · all caught up');
+}
+
+function post_(apiUrl, key, emails) {
+  for (var attempt = 0; ; attempt++) {
+    Utilities.sleep(PAUSE_MS);
+    var res = UrlFetchApp.fetch(apiUrl, {
+      method: 'post',
+      contentType: 'application/json',
+      headers: { 'X-Sync-Key': key },
+      payload: JSON.stringify({ emails: emails }),
+      muteHttpExceptions: true,
+    });
+    var code = res.getResponseCode();
+    if (code === 200) return JSON.parse(res.getContentText());
+    if ((code === 429 || code >= 500) && attempt < 2) { Utilities.sleep(60000); continue; }
+    throw new Error('Comic Inventory API returned ' + code + ': ' + res.getContentText().slice(0, 200));
+  }
 }
 
 function installTrigger() {
