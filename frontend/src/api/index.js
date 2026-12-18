@@ -74,6 +74,7 @@ export const api = {
   createLocation: (body) => request('/locations', { method: 'POST', body: JSON.stringify(body) }),
   removeLocation: (id) => request('/locations/' + encodeURIComponent(id), { method: 'DELETE' }),
   movementsSummary: (params, signal) => request('/stock-movements/summary?' + new URLSearchParams(params), { signal }),
+  movementsFinance: (params, signal) => request('/stock-movements/finance?' + new URLSearchParams(params), { signal }),
   listMovements(params, signal) {
     const q = new URLSearchParams()
     for (const [k, v] of Object.entries(params)) if (v !== '' && v != null && v !== 'all') q.set(k, v)

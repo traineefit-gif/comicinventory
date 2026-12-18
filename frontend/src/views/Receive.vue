@@ -239,7 +239,6 @@ onBeforeUnmount(() => {
     <span class="mt-0.5 text-primary"><Icon name="scan" :size="40" :sw="2.2" /></span>
     <div class="min-w-0 flex-1">
       <h1 class="text-2xl font-bold">{{ t('nav.receive') }}</h1>
-      <p class="mt-1 text-sm text-ink/70">{{ t('rc.subtitle') }}</p>
     </div>
   </div>
 
@@ -256,7 +255,7 @@ onBeforeUnmount(() => {
     </div>
   </div>
 
-  <div v-if="active" class="grid items-start gap-6 lg:grid-cols-3">
+  <div v-if="active" class="grid items-start gap-5 lg:grid-cols-3">
     <div class="space-y-4 lg:col-span-2">
       <!-- the book that was just scanned -->
       <div v-if="cur?.status === 'loading'" role="status" class="card flex items-center gap-4 p-5">
@@ -417,7 +416,7 @@ onBeforeUnmount(() => {
         <div v-if="totals.repriced" class="flex justify-between gap-3"><dt class="text-ink/70">{{ t('rc.priceChanges') }}</dt><dd class="font-semibold">{{ num(totals.repriced) }}</dd></div>
       </dl>
       <div class="flex flex-col gap-2 pt-1">
-        <button type="button" class="btn btn-primary !min-h-12" :disabled="!cart.length || busy" @click="confirm"><Icon name="check" :size="18" :sw="2.5" />{{ busy ? t('rc.saving') : t('rc.confirm') }}</button>
+        <button type="button" class="btn btn-primary !min-h-11" :disabled="!cart.length || busy" @click="confirm"><Icon name="check" :size="18" :sw="2.5" />{{ busy ? t('rc.saving') : t('rc.confirm') }}</button>
         <button type="button" class="btn" :disabled="!cart.length || busy" @click="cart = []; say()">{{ t('rc.clear') }}</button>
       </div>
     </aside>
@@ -457,7 +456,7 @@ onBeforeUnmount(() => {
         <tbody>
           <tr v-for="m in recent.items" :key="m.id" class="border-t border-line">
             <td class="whitespace-nowrap px-5 py-3">{{ fmtDateTime(m.at) }}</td>
-            <td class="px-5 py-3"><div class="flex items-center gap-3"><Cover :src="m.cover_url" :title="movementName(m)" class="h-14 w-10 shrink-0 rounded-md" /><span class="font-medium">{{ movementName(m) }}</span></div></td>
+            <td class="px-5 py-3"><div class="flex items-center gap-3"><Cover :src="m.cover_url" :title="movementName(m)" class="h-11 w-8 shrink-0 rounded-md" /><span class="font-medium">{{ movementName(m) }}</span></div></td>
             <td class="px-5 py-3"><span v-if="m.quantity != null" class="rounded-full bg-success/12 px-3 py-1 font-semibold text-success">+{{ num(m.quantity) }}</span><span v-else>–</span></td>
             <td class="whitespace-nowrap px-5 py-3">{{ m.operator }}</td>
             <td class="px-5 py-3 text-ink/80">{{ m.note || '–' }}</td>
@@ -465,7 +464,7 @@ onBeforeUnmount(() => {
         </tbody>
       </table>
     </div>
-    <div v-else class="flex flex-col items-center gap-1 px-6 py-8 text-center">
+    <div v-else class="flex flex-col items-center gap-1 px-5 py-6 text-center">
       <span class="text-primary"><Icon name="history" :size="36" /></span>
       <h3 class="mt-1 font-bold">{{ t('rc.recentEmptyTitle') }}</h3>
       <p class="text-sm text-ink/70">{{ t('rc.recentEmptyBody') }}</p>

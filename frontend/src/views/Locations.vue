@@ -138,7 +138,7 @@ const confirmDelete = async () => { await api.removeLocation(toDelete.value.id);
   </template>
 
   <Modal v-if="creating" :locked="saving" @close="creating = false">
-    <form class="space-y-4 p-6" novalidate @submit.prevent="save">
+    <form class="space-y-4 p-5" novalidate @submit.prevent="save">
       <h2 id="dlg-title" class="text-lg font-bold">{{ t('loc.create') }}</h2>
       <label class="block text-sm font-medium">{{ t('loc.zoneLabel') }}
         <select v-model="form.zone" data-autofocus :class="field"><option v-for="z in ZONES" :key="z" :value="z">{{ z }}</option></select>

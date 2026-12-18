@@ -16,15 +16,15 @@ const c = computed(() => tones[props.tone])
 
 <template>
   <component :is="to ? 'RouterLink' : 'div'" :to="to" class="card card-hover flex items-center"
-    :class="compact ? 'compact-stat relative min-h-[5.5rem] gap-2 overflow-hidden border border-line/70 px-2.5 py-3 sm:gap-3 sm:px-4' : ['gap-3 bg-linear-to-r to-white p-4', c.from]"
+    :class="compact ? 'compact-stat relative min-h-[4.75rem] gap-2 overflow-hidden border border-line/70 px-2.5 py-3 sm:gap-3 sm:px-4' : ['gap-3 bg-linear-to-r to-white px-4 py-3.5', c.from]"
     :data-tone="compact ? tone : undefined">
-    <span class="relative z-1 flex shrink-0 items-center justify-center rounded-full text-white" :class="[c.bg, compact ? 'size-8 sm:size-10' : 'size-12']"><Icon :name="ic ?? c.ic" :size="compact ? 20 : 24" /></span>
+    <span class="relative z-1 flex shrink-0 items-center justify-center rounded-full text-white" :class="[c.bg, compact ? 'size-8 sm:size-9' : 'size-10']"><Icon :name="ic ?? c.ic" :size="compact ? 18 : 20" /></span>
     <span class="relative z-1 min-w-0 flex-1">
       <span class="block text-sm font-medium text-ink/70">{{ label }}</span>
       <span v-if="loading" class="skeleton mt-1 block h-7 w-24"></span>
       <template v-else>
         <span class="flex flex-wrap items-baseline gap-x-2">
-          <span class="font-bold tabular-nums" :class="compact ? 'text-lg sm:text-2xl' : 'text-2xl'">{{ value == null ? '–' : Number(value).toLocaleString() }}</span>
+          <span class="font-bold tabular-nums" :class="compact ? 'text-lg sm:text-xl' : 'text-2xl'">{{ value == null ? '–' : Number(value).toLocaleString() }}</span>
           <span class="text-sm text-ink/70">{{ unit ?? t('unit.books') }}</span>
           <span v-if="typeof change === 'number'" class="text-xs font-semibold" :class="change >= 0 ? 'text-success' : 'text-danger'">{{ change >= 0 ? '↑' : '↓' }} {{ Math.abs(change) }}%</span>
         </span>

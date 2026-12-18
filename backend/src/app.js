@@ -49,7 +49,7 @@ app.use('/api', (req, res, next) => {
 app.get('/api/health', async (_req, res) => {
   try {
     // Check the current schema and read permissions without loading inventory or photos.
-    await pool.query(`SELECT b.id, m.issue_channel, c.name_th, c.name_en, c.name_jp, c.set_name,
+    await pool.query(`SELECT b.id, b.cost_thb, m.issue_channel, c.name_th, c.name_en, c.name_jp, c.set_name,
       c.card_number, c.rarity, c.language, c.created_at, c.photo_jpeg, c.product_type, c.ean13, c.set_code, c.hp, c.illustrator, c.product_code, a.receipt_item_id, l.code
       FROM "MD_books" b, "TD_stock_movements" m, "MD_cards" c,
         "TD_card_price_assessments" a, "SD_locations_status" l LIMIT 0`)

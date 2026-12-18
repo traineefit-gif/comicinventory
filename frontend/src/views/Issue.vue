@@ -20,7 +20,7 @@ import ReceiveStart from '@/components/ReceiveStart.vue'
 
 const MAX_QTY = 9999
 const NOTE_MAX = 100
-const INP = 'h-11 w-full rounded-xl border border-line bg-surface px-3 text-sm font-medium focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30'
+const INP = 'h-10 w-full rounded-xl border border-line bg-surface px-3 text-sm font-medium focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30'
 
 const money = (n) => Number(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const bookName = (title, volume) => title + (volume != null && volume !== '' ? ` · ${t('book.volume')} ${volume}` : '')
@@ -107,7 +107,6 @@ onBeforeUnmount(() => lookupCtrl?.abort())
     <span class="mt-0.5 text-primary"><Icon name="scan" :size="40" :sw="2.2" /></span>
     <div class="min-w-0 flex-1">
       <h1 class="text-2xl font-bold">{{ t('nav.issue') }}</h1>
-      <p class="mt-1 text-sm text-ink/70">{{ t('is.subtitle') }}</p>
     </div>
   </div>
   <ReceiveStart :scan="startScan" @code="scan" />
@@ -191,7 +190,7 @@ onBeforeUnmount(() => lookupCtrl?.abort())
         <span class="mt-1 block text-right text-xs font-normal text-ink/60">{{ form.note.length }} / {{ NOTE_MAX }}</span>
       </label>
 
-      <div class="flex justify-end"><button type="submit" class="btn btn-primary !min-h-12 gap-2 px-6" :disabled="busy"><Icon name="check" :size="18" :sw="2.5" />{{ busy ? t('is.saving') : t('is.confirm') }}</button></div>
+      <div class="flex justify-end"><button type="submit" class="btn btn-primary !min-h-11 gap-2 px-6" :disabled="busy"><Icon name="check" :size="18" :sw="2.5" />{{ busy ? t('is.saving') : t('is.confirm') }}</button></div>
     </form>
   </div>
 
@@ -212,7 +211,7 @@ onBeforeUnmount(() => lookupCtrl?.abort())
         <tbody>
           <tr v-for="r in recent.items" :key="r.id" class="border-b border-line last:border-0">
             <td class="whitespace-nowrap px-3 py-2.5">{{ fmtDateTime(r.at) }}</td>
-            <td class="px-3 py-2.5"><span class="flex items-center gap-2"><Cover :src="r.cover_url" :title="localized(r, 'title')" :volume="r.volume_label" class="h-14 w-10 shrink-0 rounded-md" /><span class="font-medium">{{ bookName(localized(r, 'title'), r.volume_label) }}</span></span></td>
+            <td class="px-3 py-2.5"><span class="flex items-center gap-2"><Cover :src="r.cover_url" :title="localized(r, 'title')" :volume="r.volume_label" class="h-11 w-8 shrink-0 rounded-md" /><span class="font-medium">{{ bookName(localized(r, 'title'), r.volume_label) }}</span></span></td>
             <td class="whitespace-nowrap px-3 py-2.5"><span class="rounded-full bg-danger/12 px-3 py-1 font-semibold text-danger">−{{ num(r.quantity) }}</span></td>
             <td class="whitespace-nowrap px-3 py-2.5">{{ r.unit_price != null ? `${money(r.unit_price)} ${t('is.baht')}` : '–' }}</td>
             <td class="whitespace-nowrap px-3 py-2.5">{{ ISSUE_CHANNELS[r.issue_channel] ?? '–' }}</td>

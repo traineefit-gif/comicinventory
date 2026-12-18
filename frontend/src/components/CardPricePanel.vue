@@ -195,7 +195,8 @@ function searchErrorKey(status) {
 
 async function runSearch(options = {}) {
   if (mode.value !== 'single' || busy.value || photoBusy.value || retryIn.search || !canSearch.value) return
-  const card = safeCard(form)
+  // nameOnly: the card name and game only (number, set, rarity and condition left out), to find more listings
+  const card = safeCard(options.nameOnly ? { game: form.game, name: form.name, language: form.language, kind: form.kind } : form)
   const latest = history.value.find(entry => cardKey(entry.card) === cardKey(card))
   const saved = { card, offers: [], savedAt: '', imported: false, pinned: latest?.pinned ?? false }
   result.value = options.deep ? result.value : latest ?? saved
@@ -415,6 +416,10 @@ onBeforeUnmount(() => {
     <div class="flex flex-wrap items-center gap-2 border-t border-line pt-3">
       <button v-if="mode === 'single'" type="submit" :disabled="busy || photoBusy || retryIn.search > 0 || !canSearch" class="btn btn-primary gap-2"><Icon name="search" :size="16" />{{ t(busy ? 'state.loading' : 'cp.find') }}</button>
       <button v-else type="button" :disabled="busy || photoBusy || retryIn.search > 0 || !form.game || !batchText.trim()" class="btn btn-primary gap-2" @click="runBatch"><Icon name="search" :size="16" />{{ t(busy ? 'state.loading' : 'cp.findBatch') }}</button>
+      <button v-if="mode === 'single' && !isSealed && (form.number || form.setCode || form.rarity || form.condition)" type="button"
+        :disabled="busy || photoBusy || retryIn.search > 0 || !canSearch" class="btn gap-2" @click="runSearch({ nameOnly: true })">
+        <Icon name="search" :size="16" />{{ t('cp.findByName') }}
+      </button>
       <template v-if="mode === 'single' && (form.name.trim() || (isSealed && form.ean.trim()))">
         <a :href="externalLinks.web" target="_blank" rel="noopener noreferrer" class="btn">{{ t('cp.openWebSearch') }} ↗</a>
         <a v-if="externalLinks.pikaqian" :href="externalLinks.pikaqian" target="_blank" rel="noopener noreferrer" class="btn">PikaQian ↗</a>
@@ -450,7 +455,7 @@ onBeforeUnmount(() => {
   </section>
 
   <section v-if="result" class="card divide-y divide-line overflow-hidden">
-    <header class="flex items-start gap-4 p-4 sm:gap-5 sm:p-6">
+    <header class="flex items-start gap-4 p-4 sm:gap-4 sm:p-5">
       <div class="grid aspect-[5/7] w-20 shrink-0 place-items-center overflow-hidden rounded-xl border border-line bg-secondary text-muted sm:w-28">
         <img v-if="resultPhoto" :src="resultPhoto" :alt="result.card.name" class="h-full w-full object-contain">
         <Icon v-else name="cards" :size="28" aria-hidden="true" />
@@ -493,7 +498,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </header>
-    <div class="space-y-3 p-4 sm:p-6">
+    <div class="space-y-3 p-4 sm:p-5">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h3 class="text-sm font-semibold">{{ t('cp.compareMarkets', { n: marketRows.length }) }}</h3>
         <button v-if="marketRows.length < MAX_MARKET_OFFERS" type="button" class="btn !min-h-8 text-xs" :disabled="busy" @click="editManual()">{{ t('cp.addPrice') }}</button>
@@ -537,7 +542,7 @@ onBeforeUnmount(() => {
       <button type="button" class="btn" @click="manual.open = false">{{ t('action.cancel') }}</button>
       </form>
     </div>
-    <div v-if="marketRows.length" class="space-y-3 p-4 sm:p-6">
+    <div v-if="marketRows.length" class="space-y-3 p-4 sm:p-5">
       <dl class="grid grid-cols-2 gap-2 lg:grid-cols-4">
         <div class="rounded-xl border border-primary/30 bg-primary/5 p-3">
           <dt class="text-xs text-muted">{{ t('cp.thaiAverage') }}</dt>

@@ -1,7 +1,7 @@
 <script setup>
 import { paths } from '@/utils/icons.js'
 
-defineProps({ name: String, size: { type: Number, default: 20 }, sw: { type: Number, default: 2 } })
+defineProps({ name: String, size: { type: Number, default: 18 }, sw: { type: Number, default: 2 } })
 </script>
 
 <template>

@@ -91,7 +91,7 @@ onUnmounted(() => {
     <RouterView :key="$route.path" />
   </MainLayout>
   <main v-else class="grid min-h-screen place-items-center p-4">
-    <section class="card w-full max-w-sm space-y-4 p-6">
+    <section class="card w-full max-w-sm space-y-4 p-5">
       <h1 class="text-xl font-bold text-primary">Comic Inventory</h1>
       <p v-if="error" role="alert" class="text-sm text-danger">{{ t(error) }}</p>
       <template v-if="config?.googleClientId">

@@ -65,8 +65,8 @@ function resetAll() {
 }
 function goto(p) { page.value = p; moves.load() }
 
-const sel = 'h-11 rounded-xl border border-line bg-surface px-3 pr-2 text-sm font-semibold focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30'
-const dateCls = 'h-11 rounded-xl border border-line bg-surface px-3 text-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30'
+const sel = 'h-10 rounded-xl border border-line bg-surface px-3 pr-2 text-sm font-semibold focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30'
+const dateCls = 'h-10 rounded-xl border border-line bg-surface px-3 text-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30'
 </script>
 
 <template>
@@ -76,7 +76,7 @@ const dateCls = 'h-11 rounded-xl border border-line bg-surface px-3 text-sm focu
       <p class="mt-1 text-sm text-ink/70">{{ t('mv.subtitle') }}</p>
     </div>
     <label class="ml-auto flex items-center gap-2 rounded-xl border border-line bg-surface px-3 text-sm font-medium"><Icon name="calendar" :size="18" />{{ t('mv.period') }}:
-      <select v-model.number="days" class="h-11 bg-transparent pr-1 font-semibold focus:outline-none" @change="changePeriod"><option v-for="d in PERIODS" :key="d" :value="d">{{ t('mv.days' + d) }}</option></select>
+      <select v-model.number="days" class="h-10 bg-transparent pr-1 font-semibold focus:outline-none" @change="changePeriod"><option v-for="d in PERIODS" :key="d" :value="d">{{ t('mv.days' + d) }}</option></select>
     </label>
   </div>
   <div class="mb-4 grid grid-cols-1 gap-4 min-[480px]:grid-cols-2 xl:grid-cols-4">
@@ -118,9 +118,9 @@ const dateCls = 'h-11 rounded-xl border border-line bg-surface px-3 text-sm focu
         <table class="w-full min-w-[860px] text-sm">
           <thead class="border-b border-line bg-secondary/40">
             <tr>
-              <th v-for="k in ['mv.colDate', 'mv.colType', 'mv.colItem', 'mv.colQty']" :key="k" scope="col" class="px-4 py-3 text-left text-sm font-semibold text-ink/80">{{ t(k) }}</th>
-              <th v-if="f.activity === 'issue'" scope="col" class="whitespace-nowrap px-4 py-3 text-left text-sm font-semibold text-ink/80">{{ t('is.channel') }}</th>
-              <th v-for="k in ['mv.colNote', 'mv.colBy']" :key="k" scope="col" class="px-4 py-3 text-left text-sm font-semibold text-ink/80">{{ t(k) }}</th>
+              <th v-for="k in ['mv.colDate', 'mv.colType', 'mv.colItem', 'mv.colQty']" :key="k" scope="col" class="px-4 py-2.5 text-left text-xs font-semibold text-ink/80">{{ t(k) }}</th>
+              <th v-if="f.activity === 'issue'" scope="col" class="whitespace-nowrap px-4 py-2.5 text-left text-xs font-semibold text-ink/80">{{ t('is.channel') }}</th>
+              <th v-for="k in ['mv.colNote', 'mv.colBy']" :key="k" scope="col" class="px-4 py-2.5 text-left text-xs font-semibold text-ink/80">{{ t(k) }}</th>
               <th class="relative w-px px-4"><span class="sr-only">{{ t('action.detail') }}</span></th>
             </tr>
           </thead>

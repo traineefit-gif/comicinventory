@@ -44,7 +44,7 @@ async function save() {
 
 <template>
   <Modal labelledby="shelf-qr-title" width="max-w-lg" :locked="busy" @close="$emit('close')">
-    <form class="space-y-4 p-4 sm:p-6" @submit.prevent="save">
+    <form class="space-y-4 p-4 sm:p-5" @submit.prevent="save">
       <div>
         <h2 id="shelf-qr-title" class="text-xl font-bold">{{ t('sh.createQr') }}</h2>
         <p class="mt-1 text-sm text-ink/70">{{ t('sh.pdfHint') }}</p>

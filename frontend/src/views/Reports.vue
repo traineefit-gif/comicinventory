@@ -4,7 +4,7 @@ import { movementName } from '@/utils/lang.js'
 import { computed, ref } from 'vue'
 import { api } from '@/api'
 import { t } from '@/i18n'
-import { dayKey, fmtDay, num } from '@/utils/format.js'
+import { baht, dayKey, fmtDay, num } from '@/utils/format.js'
 import { useLoader } from '@/composables/useLoader.js'
 import ErrorState from '@/components/ErrorState.vue'
 import Icon from '@/components/Icon.vue'
@@ -12,15 +12,17 @@ import StatCard from '@/components/StatCard.vue'
 
 const PERIODS = [7, 30, 90]
 const days = ref(30)
+const kind = ref('all') // all | books | cards: filters every section of the report
+const KINDS = [['all', 'tab.all'], ['books', 'sum.books'], ['cards', 'sum.cards']]
 const print = () => window.print()
 
 const report = useLoader(async (signal) => {
-  const [all, mv, moves, loc, sets] = await Promise.all([
+  const [all, mv, moves, loc, sets, money] = await Promise.all([
     api.summary(signal), api.movementsSummary({ days: days.value }, signal),
     collectPages(api.listMovements, { days: days.value, limit: 1000 }, signal),
-    api.locationsSummary(signal), api.setsSummary(signal),
+    api.locationsSummary(signal), api.setsSummary(signal), api.movementsFinance({ days: days.value }, signal),
   ])
-  return { all, mv, moves, loc, sets }
+  return { all, mv, moves, loc, sets, money }
 })
 report.load()
 
@@ -49,8 +51,21 @@ function aggregate(items, n) {
 
 const loading = computed(() => report.status.value === 'loading')
 const d = computed(() => report.data.value)
-const A = computed(() => (d.value ? aggregate(d.value.moves, days.value) : null))
-const attention = computed(() => (d.value ? ['low_stock', 'out_of_stock'].reduce((s, k) => s + (d.value.all.books?.[k] ?? 0) + (d.value.all.cards?.[k] ?? 0), 0) : null))
+const kinds = computed(() => (kind.value === 'all' ? ['books', 'cards'] : [kind.value]))
+const moves = computed(() => (d.value?.moves ?? []).filter((m) => kinds.value.includes(m.item_kind)))
+const A = computed(() => (d.value ? aggregate(moves.value, days.value) : null))
+const movesTotal = computed(() => (kind.value === 'all' ? d.value?.mv.total : moves.value.length))
+// money rows: one per kind shown, plus a total row when both are shown
+const FIN_KEYS = ['received', 'receive_cost', 'received_unpriced', 'sold', 'sales', 'sold_unpriced', 'issued_other']
+const fin = computed(() => {
+  const m = d.value?.money
+  if (!m) return null
+  const rows = kinds.value.map((k) => ({ key: k, label: t('sum.' + k), ...m[k] }))
+  const total = { key: 'total', label: t('rp.total') }
+  for (const f of FIN_KEYS) total[f] = rows.reduce((s, r) => s + (r[f] ?? 0), 0)
+  return { rows, total }
+})
+const attention = computed(() => (d.value ? ['low_stock', 'out_of_stock'].reduce((s, k) => s + kinds.value.reduce((n, x) => n + (d.value.all[x]?.[k] ?? 0), 0), 0) : null))
 const maxDaily = computed(() => Math.max(1, ...(A.value?.daily ?? []).flatMap((x) => [x.in, x.out])))
 const hasDaily = computed(() => A.value?.daily.some((x) => x.in || x.out))
 const seg = [['in_stock', 'bg-success', 'status.in'], ['low_stock', 'bg-warning', 'status.low'], ['out_of_stock', 'bg-danger', 'status.out'], ['not_counted', 'bg-slate-500', 'status.notCounted']]
@@ -63,25 +78,69 @@ const seg = [['in_stock', 'bg-success', 'status.in'], ['low_stock', 'bg-warning'
       <p class="mt-1 text-sm text-ink/70">{{ t('rp.subtitle') }}</p>
     </div>
     <div class="ml-auto flex flex-wrap items-center gap-2 print:hidden">
+      <div role="tablist" :aria-label="t('rp.kind')" class="flex rounded-xl border border-line bg-surface p-0.5">
+        <button v-for="[k, l] in KINDS" :key="k" type="button" role="tab" :aria-selected="kind === k" class="min-h-9 rounded-lg px-3 text-sm font-semibold transition-colors" :class="kind === k ? 'bg-primary text-white' : 'text-ink/70 hover:bg-secondary'" @click="kind = k">{{ t(l) }}</button>
+      </div>
       <label class="flex items-center gap-2 rounded-xl border border-line bg-surface px-3 text-sm font-medium"><Icon name="calendar" :size="18" />{{ t('mv.period') }}:
-        <select v-model.number="days" class="h-11 bg-transparent pr-1 font-semibold focus:outline-none" @change="report.load()"><option v-for="p in PERIODS" :key="p" :value="p">{{ t('mv.days' + p) }}</option></select>
+        <select v-model.number="days" class="h-10 bg-transparent pr-1 font-semibold focus:outline-none" @change="report.load()"><option v-for="p in PERIODS" :key="p" :value="p">{{ t('mv.days' + p) }}</option></select>
       </label>
       <button type="button" class="btn btn-primary" @click="print"><Icon name="download" :size="16" />{{ t('rp.print') }}</button>
     </div>
   </div>
-  <p class="hidden text-sm print:block">{{ t('rp.generated') }}: {{ new Date().toLocaleString() }} · {{ t('mv.days' + days) }}</p>
+  <p class="hidden text-sm print:block">{{ t('rp.generated') }}: {{ new Date().toLocaleString() }} · {{ t('mv.days' + days) }} · {{ t(KINDS.find((x) => x[0] === kind)[1]) }}</p>
 
   <ErrorState v-if="report.status.value === 'error'" @retry="report.load()" />
-  <div v-else class="space-y-6">
+  <div v-else class="space-y-5">
     <div class="grid grid-cols-1 gap-4 min-[480px]:grid-cols-2 xl:grid-cols-4">
       <StatCard tone="success" ic="download" :label="t('rp.qtyIn')" :value="A?.received" :unit="t('rp.units')" :loading="loading" />
       <StatCard tone="danger" ic="upload" :label="t('rp.qtyOut')" :value="A?.issued" :unit="t('rp.units')" :loading="loading" />
-      <StatCard tone="primary" ic="trend" :label="t('mv.statTotal')" :value="d?.mv.total" :unit="t('unit.items')" :change="d?.mv.total_change_pct ?? undefined" :loading="loading" />
-      <StatCard tone="warning" :label="t('rp.attention')" :value="attention" :unit="t('unit.items')" to="/books" :loading="loading" />
+      <StatCard tone="primary" ic="trend" :label="t('mv.statTotal')" :value="movesTotal" :unit="t('unit.items')" :change="kind === 'all' ? d?.mv.total_change_pct ?? undefined : undefined" :loading="loading" />
+      <StatCard tone="warning" :label="t('rp.attention')" :value="attention" :unit="t('unit.items')" :to="kind === 'cards' ? '/cards' : '/books'" :loading="loading" />
     </div>
+    <section v-if="fin" class="card p-5">
+      <div class="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+        <h2 class="text-base font-bold">{{ t('rp.financeTitle') }}</h2>
+        <p class="text-xs text-ink/60">{{ t('rp.financeNote') }}</p>
+      </div>
+      <div class="mb-4 grid gap-3 sm:grid-cols-2">
+        <div class="rounded-xl border border-line bg-success/5 px-4 py-3">
+          <p class="text-sm text-ink/70">{{ t('rp.costIn') }}</p>
+          <p class="text-2xl font-bold tabular-nums text-success">{{ baht(fin.total.receive_cost) }}</p>
+          <p class="text-xs text-ink/60">{{ num(fin.total.received) }} {{ t('rp.units') }}<template v-if="fin.total.received_unpriced"> · {{ t('rp.unpriced', { n: num(fin.total.received_unpriced) }) }}</template></p>
+        </div>
+        <div class="rounded-xl border border-line bg-primary/5 px-4 py-3">
+          <p class="text-sm text-ink/70">{{ t('rp.salesOut') }}</p>
+          <p class="text-2xl font-bold tabular-nums text-primary">{{ baht(fin.total.sales) }}</p>
+          <p class="text-xs text-ink/60">{{ num(fin.total.sold) }} {{ t('rp.units') }}<template v-if="fin.total.sold_unpriced"> · {{ t('rp.unpriced', { n: num(fin.total.sold_unpriced) }) }}</template></p>
+        </div>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full min-w-[32rem] text-sm">
+          <thead class="bg-secondary/40 text-xs text-ink/70">
+            <tr>
+              <th scope="col" class="rounded-l-lg px-3 py-2 text-left">{{ t('rp.colKind') }}</th>
+              <th scope="col" class="px-3 py-2 text-right">{{ t('rp.colReceived') }}</th>
+              <th scope="col" class="px-3 py-2 text-right">{{ t('rp.costIn') }}</th>
+              <th scope="col" class="px-3 py-2 text-right">{{ t('rp.colSold') }}</th>
+              <th scope="col" class="rounded-r-lg px-3 py-2 text-right">{{ t('rp.salesOut') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="r in fin.rows.length > 1 ? [...fin.rows, fin.total] : fin.rows" :key="r.key" class="border-b border-line last:border-0" :class="r.key === 'total' ? 'font-semibold' : ''">
+              <th scope="row" class="px-3 py-2.5 text-left font-semibold">{{ r.label }}</th>
+              <td class="px-3 py-2.5 text-right tabular-nums">{{ num(r.received) }}</td>
+              <td class="px-3 py-2.5 text-right tabular-nums">{{ baht(r.receive_cost) }}</td>
+              <td class="px-3 py-2.5 text-right tabular-nums">{{ num(r.sold) }}</td>
+              <td class="px-3 py-2.5 text-right tabular-nums">{{ baht(r.sales) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p v-if="fin.total.issued_other" class="mt-2 text-xs text-ink/60">{{ t('rp.otherIssued', { n: num(fin.total.issued_other) }) }}</p>
+    </section>
     <div v-if="loading" class="card skeleton h-64"></div>
     <template v-else>
-      <div class="grid gap-6 lg:grid-cols-3">
+      <div class="grid gap-5 lg:grid-cols-3">
         <section class="card p-5 lg:col-span-2">
           <h2 class="mb-4 text-base font-bold">{{ t('rp.dailyTitle') }}</h2>
           <p v-if="!hasDaily" class="py-8 text-center text-sm text-ink/60">{{ t('rp.noData') }}</p>
@@ -102,8 +161,8 @@ const seg = [['in_stock', 'bg-success', 'status.in'], ['low_stock', 'bg-warning'
         </section>
         <section class="card p-5">
           <h2 class="mb-4 text-base font-bold">{{ t('rp.stockTitle') }}</h2>
-          <div class="space-y-6">
-            <div v-for="[label, s] in [[t('sum.books'), d.all.books], [t('sum.cards'), d.all.cards]]" :key="label">
+          <div class="space-y-5">
+            <div v-for="[label, s] in kinds.map((k) => [t('sum.' + k), d.all[k]])" :key="label">
               <div class="mb-1.5 flex justify-between text-sm"><span class="font-semibold">{{ label }}</span><span class="text-ink/70">{{ num(s?.total) }} {{ t('unit.items') }}</span></div>
               <div v-if="s?.total" class="flex h-4 overflow-hidden rounded-full bg-secondary" role="img" :aria-label="label">
                 <template v-for="[k, c, l] in seg" :key="k"><span v-if="s[k]" :class="c" :style="{ width: (s[k] / s.total) * 100 + '%' }" :title="`${t(l)}: ${s[k]}`"></span></template>
@@ -114,7 +173,7 @@ const seg = [['in_stock', 'bg-success', 'status.in'], ['low_stock', 'bg-warning'
           </div>
         </section>
       </div>
-      <div class="grid gap-6 lg:grid-cols-3">
+      <div class="grid gap-5 lg:grid-cols-3">
         <section v-for="[title, rows] in [[t('rp.topIssued'), A.top], [t('rp.byCategory'), A.cats]]" :key="title" class="card p-5">
           <h2 class="mb-4 text-base font-bold">{{ title }}</h2>
           <p v-if="!rows.length" class="py-8 text-center text-sm text-ink/60">{{ t('rp.noData') }}</p>

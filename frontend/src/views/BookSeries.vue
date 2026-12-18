@@ -76,7 +76,7 @@ function closeSeries() {
   </template>
 
   <Modal v-if="selected" width="max-w-2xl" labelledby="series-title" @close="closeSeries">
-    <div class="space-y-4 p-4 sm:p-6">
+    <div class="space-y-4 p-4 sm:p-5">
       <div class="flex items-start justify-between gap-3">
         <div class="min-w-0">
           <h2 id="series-title" class="break-words text-xl font-bold">{{ localized(selected, 'title') }}</h2>

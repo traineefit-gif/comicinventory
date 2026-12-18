@@ -53,6 +53,38 @@ router.get('/summary', async (req, res) => {
   })
 })
 
+// Money for the report: purchase cost of what was received (receipt line cost × qty)
+// and sales value of what was issued as a sale (issue unit price × qty), split into books / cards.
+// A book receipt without a line cost falls back to the book's current cost price.
+router.get('/finance', async (req, res) => {
+  const days = Math.min(365, Math.max(1, parseInt(req.query.days, 10) || 30))
+  const { rows } = await query(
+    `SELECT kind,
+            coalesce(sum(qty) FILTER (WHERE activity = 'receive'), 0)::int AS received,
+            coalesce(sum(qty * cost) FILTER (WHERE activity = 'receive'), 0)::float AS receive_cost,
+            coalesce(sum(qty) FILTER (WHERE activity = 'receive' AND cost IS NULL), 0)::int AS received_unpriced,
+            coalesce(sum(qty) FILTER (WHERE activity = 'issue' AND purpose = 'sale'), 0)::int AS sold,
+            coalesce(sum(qty * price) FILTER (WHERE activity = 'issue' AND purpose = 'sale'), 0)::float AS sales,
+            coalesce(sum(qty) FILTER (WHERE activity = 'issue' AND purpose = 'sale' AND price IS NULL), 0)::int AS sold_unpriced,
+            coalesce(sum(qty) FILTER (WHERE activity = 'issue' AND purpose IS DISTINCT FROM 'sale'), 0)::int AS issued_other
+       FROM (SELECT CASE WHEN m.card_id IS NOT NULL THEN 'cards' ELSE 'books' END AS kind,
+                    m.activity, m.purpose, abs(m.quantity) AS qty, m.unit_price AS price,
+                    coalesce((SELECT ri.cost_price FROM "TD_stock_receipt_items" ri
+                      WHERE ri.receipt_id = m.receipt_id AND (ri.book_id = m.book_id OR ri.card_id = m.card_id)
+                      ORDER BY ri.id LIMIT 1), b.cost_thb) AS cost
+               FROM "TD_stock_movements" m LEFT JOIN "MD_books" b ON b.id = m.book_id
+              WHERE m.occurred_at >= now() - $1 * interval '1 day'
+                AND m.activity IN ('receive', 'issue') AND m.quantity IS NOT NULL
+                AND (m.book_id IS NOT NULL OR m.card_id IS NOT NULL)) x
+      GROUP BY kind`,
+    [days],
+  )
+  const empty = { received: 0, receive_cost: 0, received_unpriced: 0, sold: 0, sales: 0, sold_unpriced: 0, issued_other: 0 }
+  const out = { books: { ...empty }, cards: { ...empty } }
+  for (const r of rows) { const { kind, ...rest } = r; out[kind] = rest }
+  res.json(out)
+})
+
 router.get('/', async (req, res) => {
   const { limit, offset } = paging(req.query, 20, 1000)
   const where = []

@@ -188,6 +188,7 @@ router.post('/receive', async (req, res) => {
         if (book.price_thb != null) priceChanges++
       }
       await c.query('INSERT INTO "TD_stock_receipt_items" (receipt_id, book_id, location_id, quantity, cost_price) VALUES ($1,$2,$3,$4,$5)', [receiptId, book.id, it.loc, it.quantity, it.cost])
+      await c.query('UPDATE "MD_books" SET cost_thb = $1 WHERE id = $2', [it.cost, book.id]) // latest receipt sets the book's cost
       await c.query(
         `INSERT INTO "TD_book_inventory" (book_id, location_id, quantity_on_hand) VALUES ($1,$2,$3)
          ON CONFLICT ON CONSTRAINT book_inventory_book_location_unique
@@ -304,6 +305,9 @@ router.patch('/:id', async (req, res) => {
   if (body.price !== undefined && body.price !== '' && body.price !== null) {
     price = money(body.price, 9999999)
   }
+  // cost price per copy; '' or null clears it
+  let cost
+  if (body.cost !== undefined) cost = body.cost === '' || body.cost === null ? null : money(body.cost, 9999999)
   let quantity
   if (body.quantity !== undefined && body.quantity !== '' && body.quantity !== null) {
     quantity = numeric(body.quantity)
@@ -311,7 +315,7 @@ router.patch('/:id', async (req, res) => {
   }
 
   const cols = Object.keys(set)
-  if (!cols.length && price === undefined && quantity === undefined) throw new HttpError(400, 'nothing to change')
+  if (!cols.length && price === undefined && cost === undefined && quantity === undefined) throw new HttpError(400, 'nothing to change')
   await tx(async (c) => {
     const book = (await c.query('SELECT id, book_set_id, price_thb, title_en, title_th, title_jp FROM "MD_books" WHERE id = $1 FOR UPDATE', [id])).rows[0]
     if (!book) throw new HttpError(404, 'not found')
@@ -323,6 +327,7 @@ router.patch('/:id', async (req, res) => {
       await c.query('INSERT INTO "TD_price_history" (book_id, old_price, new_price) VALUES ($1,$2,$3)', [id, book.price_thb, price])
       await c.query('UPDATE "MD_books" SET price_thb = $1 WHERE id = $2', [price, id])
     }
+    if (cost !== undefined) await c.query('UPDATE "MD_books" SET cost_thb = $1 WHERE id = $2', [cost, id])
     if (quantity !== undefined) await setQuantity(c, id, quantity, 'ปรับยอดคงเหลือจากการแก้ไขข้อมูลหนังสือ', req.user.name)
   })
   res.json((await query(`SELECT * FROM (${BOOKS_BASE}) x WHERE id = $1`, [id])).rows[0])

@@ -15,9 +15,10 @@ import Cover from '@/components/Cover.vue'
 import Icon from '@/components/Icon.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import ReceiveStart from '@/components/ReceiveStart.vue'
+import { prepareCardPhoto } from '@/utils/cardPhoto.js'
 
 const NOTE_MAX = 100
-const INP = 'h-11 w-full rounded-xl border border-line bg-surface px-3 text-sm font-medium focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30'
+const INP = 'h-10 w-full rounded-xl border border-line bg-surface px-3 text-sm font-medium focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30'
 const money = (n) => Number(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
 const { found, state, reset } = useItemSearch('cards')
@@ -37,7 +38,35 @@ function pick(c) {
 }
 // start screen: a box / pack by its EAN-13, or a search for single cards
 const startScan = computed(() => ({ badge: t('cd.startBox'), title: t('cd.startEanTitle'), icon: 'barcode', placeholder: t('cd.startEanPh'), button: t('cd.startScanBtn'), check: t('rc.check') }))
-const startFind = computed(() => ({ badge: t('cd.startSingle'), title: t('cd.issueSingleTitle'), icon: 'cards', button: t('cd.issueSearchBtn'), placeholder: t('cd.startSearchPh') }))
+const photoBusy = ref(false)
+const startFind = computed(() => ({ badge: t('cd.startSingle'), title: t('cd.issueSingleTitle'), icon: 'cards', button: t('cd.issueSearchBtn'), placeholder: t('cd.startSearchPh'),
+  photo: t('cp.cameraTitle'), photoUpload: t('cd.photoSearch'), photoBusy: photoBusy.value }))
+// a photo of the card: read its name / number, then list matching cards in stock
+let photoCtrl
+async function searchByPhoto(file) {
+  if (photoBusy.value) return
+  photoBusy.value = true
+  say(t('cd.readingDetails'), 'ok')
+  photoCtrl?.abort()
+  const current = photoCtrl = new AbortController()
+  try {
+    const { data } = await prepareCardPhoto(file)
+    const r = await api.identifyCardPhoto(data, current.signal)
+    if (current.signal.aborted) return
+    if (!r.available) return say(t('cd.aiUnavailable'), 'warn')
+    const term = r.card?.name?.trim() || r.card?.number?.trim()
+    if (!term) return say(t('cd.photoNothing'), 'warn')
+    card.value = null
+    search.value = term
+    say(t('cd.photoRead', { term }), 'ok')
+  } catch (failure) {
+    if (current.signal.aborted) return
+    const key = failure.status === 429 ? 'cp.photoLimited' : ['cam.imageSize', 'cp.photoLarge'].includes(failure.message) ? failure.message : 'cd.aiFailed'
+    say(t(key), 'err')
+  } finally {
+    if (photoCtrl === current) photoBusy.value = false
+  }
+}
 let eanCtrl
 async function lookupEan(raw) {
   const code = String(raw ?? '').replace(/\D/g, '')
@@ -81,9 +110,8 @@ onMounted(loadRecent)
 <template>
   <div>
     <h1 class="flex items-center gap-2 text-2xl font-bold"><Icon name="scan" :size="28" />{{ t('nav.issue') }}</h1>
-    <p class="mt-1 text-sm text-ink/70">{{ t('cd.scanIssueHint') }}</p>
   </div>
-  <ReceiveStart :scan="startScan" :find="startFind" @code="lookupEan" />
+  <ReceiveStart :scan="startScan" :find="startFind" @code="lookupEan" @photo="searchByPhoto" />
   <p v-if="msg.text" role="status" aria-live="polite" class="rounded-xl px-4 py-3 text-sm font-medium" :class="msgClass">{{ msg.text }}</p>
 
   <section v-if="search && state !== 'idle'" class="card p-4">
@@ -142,7 +170,7 @@ onMounted(loadRecent)
         <input v-model="form.note" :maxlength="NOTE_MAX" :placeholder="t('is.notePh')" :class="[INP, 'mt-1.5']">
         <span class="mt-1 block text-right text-xs font-normal text-ink/60">{{ form.note.length }} / {{ NOTE_MAX }}</span>
       </label>
-      <div class="flex justify-end"><button type="submit" class="btn btn-primary !min-h-12 gap-2 px-6" :disabled="busy"><Icon name="check" :size="18" :sw="2.5" />{{ busy ? t('is.saving') : t('is.confirm') }}</button></div>
+      <div class="flex justify-end"><button type="submit" class="btn btn-primary !min-h-11 gap-2 px-6" :disabled="busy"><Icon name="check" :size="18" :sw="2.5" />{{ busy ? t('is.saving') : t('is.confirm') }}</button></div>
     </form>
   </div>
 

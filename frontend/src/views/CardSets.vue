@@ -64,7 +64,7 @@ function closeSet() {
   </template>
 
   <Modal v-if="selected" width="max-w-2xl" labelledby="set-title" @close="closeSet">
-    <div class="space-y-4 p-4 sm:p-6">
+    <div class="space-y-4 p-4 sm:p-5">
       <div class="flex items-start justify-between gap-3">
         <div class="min-w-0">
           <h2 id="set-title" class="break-words text-xl font-bold">{{ selected.name || selected.code }}</h2>

@@ -124,7 +124,7 @@ const confirmDelete = async () => { await api.removeSet(toDelete.value.id); refr
   </Modal>
 
   <Modal v-if="creating" :locked="saving" @close="creating = false">
-    <form class="space-y-4 p-6" novalidate @submit.prevent="save">
+    <form class="space-y-4 p-5" novalidate @submit.prevent="save">
       <h2 id="dlg-title" class="text-lg font-bold">{{ t('sets.create') }}</h2>
       <label class="block text-sm font-medium">{{ t('form.name') }}<input v-model="form.title" required maxlength="120" data-autofocus :class="field"></label>
       <label class="block text-sm font-medium">{{ t('form.range') }}<input v-model="form.range" maxlength="80" :class="field"></label>

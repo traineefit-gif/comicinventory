@@ -18,7 +18,7 @@ async function ok() {
 
 <template>
   <Modal role="alertdialog" :locked="busy" @close="emit('close')">
-    <div class="p-6">
+    <div class="p-5">
       <h2 id="dlg-title" class="text-lg font-bold">{{ title }}</h2>
       <p class="mt-2 text-sm text-ink/80">{{ body }}</p>
       <p v-if="failed" role="alert" class="mt-3 text-sm font-medium text-danger">{{ t('state.deleteError') }}</p>

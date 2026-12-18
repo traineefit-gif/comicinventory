@@ -21,7 +21,7 @@ import StatusBadge from '@/components/StatusBadge.vue'
 import { prepareCardPhoto } from '@/utils/cardPhoto.js'
 import { recognizedGame } from '@/utils/cardMarket.js'
 
-const INP = 'h-11 w-full rounded-xl border border-line bg-surface px-3 text-sm font-medium focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30'
+const INP = 'h-10 w-full rounded-xl border border-line bg-surface px-3 text-sm font-medium focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30'
 const SMALL = 'h-10 rounded-lg border border-line bg-surface px-2 text-sm font-semibold focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30'
 
 const { found, state, reset } = useItemSearch('cards')
@@ -83,9 +83,48 @@ async function lookupEan(raw) {
   }
 }
 const startScan = computed(() => ({ badge: t('cd.startBox'), title: t('cd.startEanTitle'), icon: 'barcode', placeholder: t('cd.startEanPh'), button: t('cd.startScanBtn'), check: t('rc.check') }))
-const startFind = computed(() => ({ badge: t('cd.startSingle'), title: t('cd.startSingleTitle'), icon: 'cards', button: t('cd.startSearchBtn'), placeholder: t('cd.startSearchPh'), add: t('cd.newCard') }))
+const photoBusy = ref(false)
+const startFind = computed(() => ({ badge: t('cd.startSingle'), title: t('cd.startSingleTitle'), icon: 'cards', button: t('cd.startSearchBtn'), placeholder: t('cd.startSearchPh'), add: t('cd.newCard'),
+  photo: t('cp.cameraTitle'), photoUpload: t('cd.photoSearch'), photoBusy: photoBusy.value }))
+// a photo of the card: read it, list matching cards in stock; "add new card" right after reuses what was read
+let photoRead = null // { term, response, stored }
+let photoCtrl
+async function searchByPhoto(file) {
+  if (photoBusy.value) return
+  photoBusy.value = true
+  result.value = null
+  say(t('cd.readingDetails'), 'ok')
+  photoCtrl?.abort()
+  const current = photoCtrl = new AbortController()
+  try {
+    const { data, stored } = await prepareCardPhoto(file)
+    const response = await api.identifyCardPhoto(data, current.signal)
+    if (current.signal.aborted) return
+    if (!response.available) return say(t('cd.aiUnavailable'), 'warn')
+    const term = response.card?.name?.trim() || response.card?.number?.trim()
+    if (!term) return say(t('cd.photoNothing'), 'warn')
+    photoRead = { term, response, stored }
+    search.value = term
+    say(t('cd.photoRead', { term }), 'ok')
+  } catch (failure) {
+    if (current.signal.aborted) return
+    const key = failure.status === 429 ? 'cp.photoLimited' : ['cam.imageSize', 'cp.photoLarge'].includes(failure.message) ? failure.message : 'cd.aiFailed'
+    say(t(key), 'err')
+  } finally {
+    if (photoCtrl === current) photoBusy.value = false
+  }
+}
+function addNewSingle() {
+  const fromPhoto = photoRead && search.value === photoRead.term ? photoRead : null
+  openNew('single', { name: search.value })
+  if (!fromPhoto) return
+  form.collection.photo = fromPhoto.stored
+  fillCardDraft(fromPhoto.response, true)
+  say(t('cd.aiFilled'), 'ok')
+}
 // new box / pack: staff pick box or pack first, then the "find details" button looks the barcode up on the web
 // and fills in what the form still leaves empty (the chosen type is kept)
+let eanFilled = {} // values the last barcode lookup filled in (reset with the form)
 async function fillFromEan() {
   const code = form.collection.ean13.trim()
   if (!EAN_RE.test(code)) return say(t('cd.eanInvalid'), 'err')
@@ -98,11 +137,22 @@ async function fillFromEan() {
     if (!available) return say(t('cd.aiUnavailable'), 'warn')
     if (!product) return say(t('cd.eanNotFoundWeb'), 'warn')
     const c = form.collection
-    if (product.name && !form.name.trim()) form.name = product.name
-    if (product.setCode && !c.set_code.trim()) c.set_code = product.setCode
-    if (product.productCode && !c.product_code.trim()) c.product_code = product.productCode
-    if (product.unitsPer && !String(c.units_per).trim()) c.units_per = product.unitsPer
-    if (product.language && !c.language.trim()) c.language = product.language
+    // fill a field that is empty or still holds what the previous lookup put there; never overwrite what staff typed
+    const fill = (target, key, value) => {
+      const current = String(target[key] ?? '').trim()
+      if (value == null || value === '' || (current && current !== String(eanFilled[key] ?? ''))) return
+      target[key] = value
+      eanFilled[key] = String(value)
+    }
+    fill(form, 'name', product.name)
+    fill(c, 'set_code', product.setCode)
+    fill(c, 'product_code', product.productCode)
+    fill(c, 'language', product.language)
+    // the web says this barcode is the other type: keep the staff's pick, but do not fill packs per box / cards per pack
+    const otherKind = product.kind && product.kind !== form.kind
+    if (!otherKind) fill(c, 'units_per', product.unitsPer)
+    if (otherKind && eanFilled.units_per != null && String(c.units_per).trim() === eanFilled.units_per) { c.units_per = ''; delete eanFilled.units_per }
+    if (otherKind) return say(t('cd.eanOtherKind', { found: t(product.kind === 'box' ? 'cd.kindBox' : 'cd.kindPack'), picked: t(form.kind === 'box' ? 'cd.kindBox' : 'cd.kindPack') }), 'warn')
     say(t('cd.eanFilled', { sources: (sources ?? []).join(', ') || '–' }), 'ok')
   } catch (failure) {
     if (current.signal.aborted) return
@@ -129,6 +179,7 @@ function setKind(kind) {
 
 function resetDraft(kind = 'single') {
   card.value = null
+  eanFilled = {}
   Object.assign(form, { kind, name: '', subtitle: '', cover_url: '', qty: 1, cost: 0, price: '', shelf: '', collection: emptyCollection(), assessment: null, card_set_id: presetSet })
   onCardSet()
 }
@@ -351,7 +402,6 @@ onBeforeUnmount(() => { ctrl?.abort(); cancelAnalysis() })
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div>
       <h1 class="flex items-center gap-2 text-2xl font-bold"><Icon name="scan" :size="28" />{{ t('nav.receive') }}</h1>
-      <p class="mt-1 text-sm text-ink/70">{{ t('cd.scanReceiveHint') }}</p>
     </div>
   </div>
   <p v-if="msg.text && !entryOpen" role="status" aria-live="polite" class="rounded-xl px-4 py-3 text-sm font-medium" :class="msgClass">{{ msg.text }}</p>
@@ -362,7 +412,7 @@ onBeforeUnmount(() => { ctrl?.abort(); cancelAnalysis() })
     <p v-if="result.card_codes?.length" class="text-sm text-ink/70">{{ result.card_codes.join(' · ') }}</p>
   </div>
 
-  <ReceiveStart :scan="startScan" :find="startFind" @code="lookupEan" @add="openNew('single', { name: search })" />
+  <ReceiveStart :scan="startScan" :find="startFind" @code="lookupEan" @add="addNewSingle" @photo="searchByPhoto" />
 
   <section v-if="search && state !== 'idle'" class="card p-4">
     <div v-if="state === 'loading'" role="status" :aria-label="t('state.loading')" class="space-y-2"><div class="skeleton h-12"></div><div class="skeleton h-12"></div></div>
@@ -381,7 +431,7 @@ onBeforeUnmount(() => { ctrl?.abort(); cancelAnalysis() })
     </template>
   </section>
 
-  <div class="grid items-start gap-6" :class="cart.length ? 'lg:grid-cols-3' : ''">
+  <div class="grid items-start gap-5" :class="cart.length ? 'lg:grid-cols-3' : ''">
     <div class="space-y-4" :class="cart.length ? 'lg:col-span-2' : ''">
       <!-- restocking a product or adding a new one opens as a floating card over the page, like the books page -->
       <Teleport v-if="entryOpen" to="body">
@@ -543,7 +593,7 @@ onBeforeUnmount(() => { ctrl?.abort(); cancelAnalysis() })
         <div v-if="totals.repriced" class="flex justify-between gap-3"><dt class="text-ink/70">{{ t('rc.priceChanges') }}</dt><dd class="font-semibold">{{ num(totals.repriced) }}</dd></div>
       </dl>
       <div class="flex flex-col gap-2 pt-1">
-        <button type="button" class="btn btn-primary !min-h-12" :disabled="!cart.length || busy" @click="confirm"><Icon name="check" :size="18" :sw="2.5" />{{ busy ? t('rc.saving') : t('rc.confirm') }}</button>
+        <button type="button" class="btn btn-primary !min-h-11" :disabled="!cart.length || busy" @click="confirm"><Icon name="check" :size="18" :sw="2.5" />{{ busy ? t('rc.saving') : t('rc.confirm') }}</button>
         <button type="button" class="btn" :disabled="!cart.length || busy" @click="cart = []; say()">{{ t('rc.clear') }}</button>
       </div>
     </aside>
@@ -565,7 +615,7 @@ onBeforeUnmount(() => { ctrl?.abort(); cancelAnalysis() })
         <tbody>
           <tr v-for="m in recent.items" :key="m.id" class="border-t border-line">
             <td class="whitespace-nowrap px-5 py-3">{{ fmtDateTime(m.at) }}</td>
-            <td class="px-5 py-3"><div class="flex items-center gap-3"><Cover :src="m.cover_url" :title="movementName(m)" kind="cards" class="h-14 w-10 shrink-0 rounded-md" /><span class="font-medium">{{ movementName(m) }}</span></div></td>
+            <td class="px-5 py-3"><div class="flex items-center gap-3"><Cover :src="m.cover_url" :title="movementName(m)" kind="cards" class="h-11 w-8 shrink-0 rounded-md" /><span class="font-medium">{{ movementName(m) }}</span></div></td>
             <td class="px-5 py-3"><span v-if="m.quantity != null" class="rounded-full bg-success/12 px-3 py-1 font-semibold text-success">+{{ num(m.quantity) }}</span><span v-else>–</span></td>
             <td class="whitespace-nowrap px-5 py-3">{{ m.operator }}</td>
             <td class="px-5 py-3 text-ink/80">{{ m.note || '–' }}</td>
@@ -573,7 +623,7 @@ onBeforeUnmount(() => { ctrl?.abort(); cancelAnalysis() })
         </tbody>
       </table>
     </div>
-    <div v-else class="flex flex-col items-center gap-1 px-6 py-8 text-center">
+    <div v-else class="flex flex-col items-center gap-1 px-5 py-6 text-center">
       <span class="text-primary"><Icon name="history" :size="36" /></span>
       <h3 class="mt-1 font-bold">{{ t('rc.recentEmptyTitle') }}</h3>
       <p class="text-sm text-ink/70">{{ t('cd.recentEmptyBody') }}</p>

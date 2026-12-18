@@ -153,7 +153,7 @@ const INP = 'h-10 w-16 rounded-xl border border-line bg-surface px-1 text-center
 
   <p class="flex items-center gap-2 text-sm text-ink/70"><Icon name="scan" :size="18" class="text-primary" />{{ t('ct.scanHowTo') }}</p>
 
-  <div class="grid items-start gap-6 lg:grid-cols-3">
+  <div class="grid items-start gap-5 lg:grid-cols-3">
     <div class="space-y-4 lg:col-span-2">
       <StatusTabs :model-value="list.status.value" :counts="counts" :defs="TABS" @update:model-value="list.setStatus" />
 

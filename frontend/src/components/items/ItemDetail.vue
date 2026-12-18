@@ -19,7 +19,7 @@ const name = computed(() => title.value + (props.item.volume_label || props.item
 const unit = computed(() => t(props.kind === 'cards' ? 'unit.cards' : 'unit.books'))
 
 // Edit form (books only). Only the fields that changed are sent.
-const FIELDS = ['isbn', 'title_en', 'title_th', 'title_jp', 'author_en', 'author_th', 'author_jp', 'publisher', 'volume_label', 'publication_year', 'publication_language', 'notes', 'cover_url', 'price', 'quantity']
+const FIELDS = ['isbn', 'title_en', 'title_th', 'title_jp', 'author_en', 'author_th', 'author_jp', 'publisher', 'volume_label', 'publication_year', 'publication_language', 'notes', 'cover_url', 'price', 'cost', 'quantity']
 const ed = reactive({ on: false, busy: false, error: '', f: {} })
 const str = (v) => (v == null ? '' : String(v))
 function startEdit() {
@@ -34,6 +34,7 @@ async function saveEdit() {
   if (![f.title_en, f.title_th, f.title_jp].some((s) => s.trim())) { ed.error = t('rc.titleRequired'); return }
   if (!validHttpUrl(f.cover_url)) { ed.error = t('rc.coverInvalid'); return }
   if (f.price === '' ? props.item.price != null : !validPrice(f.price, 9999999)) { ed.error = t('be.priceInvalid'); return }
+  if (f.cost !== '' && !validPrice(f.cost, 9999999)) { ed.error = t('be.costInvalid'); return } // empty = clear the cost
   const q = Number(f.quantity)
   if (f.quantity === '' ? props.item.quantity != null : !Number.isInteger(q) || q < 0 || q > 99999) { ed.error = t('be.qtyInvalid'); return }
   const body = {}
@@ -125,8 +126,9 @@ const coverSrc = computed(() => (ed.on ? ed.f.cover_url?.trim() || null : props.
 
         <section class="entry-section entry-stock" aria-labelledby="edit-stock">
           <h3 id="edit-stock" class="entry-heading"><Icon name="box" :size="17" />{{ t('rc.sectionStock') }}</h3>
-          <div class="entry-grid entry-grid-three">
+          <div class="entry-grid entry-grid-four">
             <label class="block text-sm font-medium">{{ t('detail.quantity') }} ({{ unit }})<input v-model="ed.f.quantity" type="number" min="0" max="99999" step="1" inputmode="numeric" :placeholder="t('status.notCounted')" :class="INPUT"></label>
+            <label class="block text-sm font-medium">{{ t('rc.fCost') }}<input v-model="ed.f.cost" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" :class="INPUT"></label>
             <label class="block text-sm font-medium">{{ t('rc.fPrice') }}<input v-model="ed.f.price" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00" :class="INPUT"></label>
             <div class="text-sm font-medium">{{ t('rc.fShelf') }}
               <p class="mt-1.5 flex h-10 items-center gap-1.5 rounded-lg border border-dashed border-line px-3 text-sm"><Icon name="pin" :size="14" class="text-primary" />{{ item.location_code ? t('detail.shelf', { code: item.location_code }) : t('detail.noLocation') }}</p>
@@ -166,6 +168,7 @@ const coverSrc = computed(() => (ed.on ? ed.f.cover_url?.trim() || null : props.
           <span v-else class="text-ink/60">{{ t('detail.noLocation') }}</span>
         </dd></div>
         <div v-if="item.price != null" :class="ROW"><dt :class="LABEL"><Icon name="money" :size="18" />{{ t('detail.price') }}</dt><dd :class="VALUE">{{ baht(item.price) }}</dd></div>
+        <div v-if="kind === 'books' && item.cost != null" :class="ROW"><dt :class="LABEL"><Icon name="money" :size="18" />{{ t('detail.cost') }}</dt><dd :class="VALUE">{{ baht(item.cost) }}</dd></div>
         <div :class="ROW"><dt :class="LABEL"><Icon name="clock" :size="18" />{{ t('detail.quantity') }}</dt><dd :class="VALUE">
           <span class="inline-flex items-center gap-1.5 rounded-full px-3 py-1" :class="qtyTone"><Icon name="box" :size="14" /><template v-if="item.quantity != null">{{ t('detail.has', { n: item.quantity, unit }) }}</template><template v-else>{{ t('status.notCounted') }}</template></span>
         </dd></div>
