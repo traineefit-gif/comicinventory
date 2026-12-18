@@ -39,6 +39,7 @@ orders.load()
 
 function refilter() { page.value = 1; orders.load() }
 function go(p) { page.value = p; orders.load() }
+function toggle(sn) { open.value = open.value === sn ? null : sn }
 function reset() { Object.assign(f, { direction: 'all', status: 'all', search: '' }); refilter() }
 
 const groups = computed(() => summary.data.value?.groups ?? [])
@@ -106,11 +107,12 @@ const sel = 'h-10 rounded-xl border border-line bg-surface px-3 pr-2 text-sm fon
             <th scope="col" class="px-4 py-2.5">{{ t('sp.colItems') }}</th>
             <th scope="col" class="px-4 py-2.5">{{ t('sp.colParty') }}</th>
             <th scope="col" class="px-4 py-2.5 text-right">{{ t('sp.colTotal') }}</th>
+            <th scope="col" class="w-10 px-2 py-2.5"><span class="sr-only">{{ t('sp.showItems') }}</span></th>
           </tr>
         </thead>
         <tbody>
           <template v-for="o in items" :key="o.order_sn">
-            <tr class="border-b border-line align-top last:border-0 hover:bg-secondary/20">
+            <tr class="cursor-pointer border-b border-line align-top last:border-0 hover:bg-secondary/20" :class="open === o.order_sn ? 'bg-secondary/30' : ''" @click="toggle(o.order_sn)">
               <td class="whitespace-nowrap px-4 py-3 text-ink/80">{{ o.ordered_at ? fmtDateTime(o.ordered_at) : '–' }}</td>
               <td class="px-4 py-3">
                 <p class="font-mono text-xs font-semibold">{{ o.order_sn }}</p>
@@ -124,22 +126,62 @@ const sel = 'h-10 rounded-xl border border-line bg-surface px-3 pr-2 text-sm fon
                 <p class="truncate font-medium" :title="o.items[0]?.name">{{ o.items[0]?.name ?? '–' }}</p>
                 <p class="text-xs text-ink/60">
                   <template v-if="o.items[0]?.option">{{ o.items[0].option }} · </template>{{ t('sp.units', { n: num(units(o)) }) }}
-                  <button v-if="o.items.length > 1" type="button" class="ml-1 font-semibold text-primary hover:underline" :aria-expanded="open === o.order_sn" @click="open = open === o.order_sn ? null : o.order_sn">{{ open === o.order_sn ? t('sp.hide') : t('sp.more', { n: o.items.length - 1 }) }}</button>
+                  <span v-if="o.items.length > 1" class="ml-1 font-semibold text-primary">{{ t('sp.more', { n: o.items.length - 1 }) }}</span>
                 </p>
               </td>
               <td class="px-4 py-3 text-ink/80">{{ o.counterparty ?? '–' }}</td>
               <td class="whitespace-nowrap px-4 py-3 text-right font-semibold tabular-nums">{{ o.total == null ? '–' : baht(o.total) }}</td>
+              <td class="px-2 py-2.5 text-right">
+                <button type="button" class="grid size-8 place-items-center rounded-lg text-ink/60 hover:bg-secondary hover:text-primary" :aria-expanded="open === o.order_sn" :aria-controls="'items-' + o.order_sn"
+                  :aria-label="(open === o.order_sn ? t('sp.hide') : t('sp.showItems')) + ' ' + o.order_sn" @click.stop="toggle(o.order_sn)">
+                  <Icon name="chevronDown" :size="16" class="transition-transform" :class="open === o.order_sn ? 'rotate-180' : ''" />
+                </button>
+              </td>
             </tr>
-            <tr v-if="open === o.order_sn" class="border-b border-line bg-bg/50">
-              <td colspan="6" class="px-4 py-2">
-                <ol class="space-y-1 text-xs">
-                  <li v-for="(it, i) in o.items" :key="i" class="flex gap-3">
-                    <span class="w-5 shrink-0 text-ink/50">{{ i + 1 }}.</span>
-                    <span class="min-w-0 flex-1">{{ it.name }}<span v-if="it.option" class="text-ink/60"> · {{ it.option }}</span></span>
-                    <span class="shrink-0 tabular-nums">× {{ it.quantity }}</span>
-                    <span class="w-20 shrink-0 text-right tabular-nums">{{ baht(it.price) }}</span>
-                  </li>
-                </ol>
+            <tr v-if="open === o.order_sn" :id="'items-' + o.order_sn" class="border-b border-line bg-bg/60">
+              <td colspan="7" class="px-4 py-3">
+                <div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_15rem]">
+                  <div class="overflow-hidden rounded-lg border border-line bg-surface">
+                    <table class="w-full text-xs">
+                      <thead class="bg-secondary/40 text-left text-ink/70">
+                        <tr>
+                          <th scope="col" class="w-8 px-3 py-2">#</th>
+                          <th scope="col" class="px-3 py-2">{{ t('sp.colItems') }}</th>
+                          <th scope="col" class="px-3 py-2 text-right">{{ t('sp.colQty') }}</th>
+                          <th scope="col" class="px-3 py-2 text-right">{{ t('sp.colPrice') }}</th>
+                          <th scope="col" class="px-3 py-2 text-right">{{ t('sp.colLine') }}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr v-for="(it, i) in o.items" :key="i" class="border-t border-line align-top">
+                          <td class="px-3 py-2 text-ink/50">{{ i + 1 }}</td>
+                          <td class="px-3 py-2"><p class="font-medium">{{ it.name }}</p><p v-if="it.option" class="text-ink/60">{{ it.option }}</p></td>
+                          <td class="px-3 py-2 text-right tabular-nums">{{ num(it.quantity) }}</td>
+                          <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ it.price == null ? '–' : baht(it.price) }}</td>
+                          <td class="whitespace-nowrap px-3 py-2 text-right font-semibold tabular-nums">{{ it.price == null ? '–' : baht(it.price * it.quantity) }}</td>
+                        </tr>
+                        <tr v-if="!o.items.length"><td colspan="5" class="px-3 py-3 text-center text-ink/60">{{ t('sp.noItems') }}</td></tr>
+                      </tbody>
+                    </table>
+                  </div>
+                  <div class="space-y-3 text-xs">
+                    <dl class="space-y-1 rounded-lg border border-line bg-surface p-3">
+                      <div class="flex justify-between"><dt class="text-ink/70">{{ t('sp.subtotal') }}</dt><dd class="tabular-nums">{{ o.subtotal == null ? '–' : baht(o.subtotal) }}</dd></div>
+                      <div class="flex justify-between"><dt class="text-ink/70">{{ t('sp.shipping') }}</dt><dd class="tabular-nums">{{ o.shipping == null ? '–' : baht(o.shipping) }}</dd></div>
+                      <div class="flex justify-between border-t border-line pt-1 font-semibold"><dt>{{ t('sp.colTotal') }}</dt><dd class="tabular-nums">{{ o.total == null ? '–' : baht(o.total) }}</dd></div>
+                    </dl>
+                    <div v-if="o.history?.length" class="rounded-lg border border-line bg-surface p-3">
+                      <p class="mb-1.5 font-semibold">{{ t('sp.history') }}</p>
+                      <ol class="space-y-1">
+                        <li v-for="(h, i) in o.history" :key="i" class="flex items-center gap-2">
+                          <span class="size-2 shrink-0 rounded-full" :class="STATUS[h.status]?.cls ?? 'bg-slate-500'"></span>
+                          <span class="flex-1">{{ t(STATUS[h.status]?.key ?? 'sp.st.other') }}</span>
+                          <span class="text-ink/60 tabular-nums">{{ fmtDateTime(h.at) }}</span>
+                        </li>
+                      </ol>
+                    </div>
+                  </div>
+                </div>
               </td>
             </tr>
           </template>
