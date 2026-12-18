@@ -14,6 +14,7 @@ import { router as cardPrices } from './routes/card-prices.js'
 import { router as sets } from './routes/sets.js'
 import { router as locations } from './routes/locations.js'
 import { router as movements } from './routes/movements.js'
+import { ingest as shopeeIngest, router as shopee } from './routes/shopee.js'
 
 export const app = express()
 const google = 'https://accounts.google.com/gsi/'
@@ -59,6 +60,8 @@ app.get('/api/health', async (_req, res) => {
     res.status(503).json({ ok: false })
   }
 })
+// Gmail Apps Script posts here with its own key, before the browser login / origin checks
+app.use('/api/shopee/ingest', shopeeIngest)
 app.use('/api', express.json({ limit: '1mb' }))
 export const closeAccess = await installAccess(app)
 app.use('/api/dashboard', dashboard)
@@ -69,6 +72,7 @@ app.use('/api/card-prices', cardPrices)
 app.use('/api/book-sets', sets)
 app.use('/api/locations', locations)
 app.use('/api/stock-movements', movements)
+app.use('/api/shopee', shopee)
 app.use('/api', (_req, res) => res.status(404).json({ error: 'not found' }))
 
 const dist = fileURLToPath(new URL('../../frontend/dist', import.meta.url))

@@ -17,6 +17,7 @@ export const routes = [
   { path: '/stock-count', component: () => import('@/views/StockCount.vue') },
   { path: '/movements', component: () => import('@/views/Movements.vue') },
   { path: '/reports', component: () => import('@/views/Reports.vue') },
+  { path: '/shopee', component: () => import('@/views/ShopeeOrders.vue') },
   { path: '/:pathMatch(.*)*', redirect: '/' },
 ]
 

@@ -28,6 +28,7 @@ const items = [
   { to: '/stock-count', key: 'nav.count', icon: 'clipboard' },
   { to: '/movements', key: 'nav.movements', icon: 'history' },
   { to: '/reports', key: 'nav.reports', icon: 'chart', section: 'nav.reporting' },
+  { to: '/shopee', key: 'nav.shopee', icon: 'box' },
 ]
 const openGroup = computed(() => items.find((i) => i.children && (p.value === i.to || p.value.startsWith(i.to + '/')))?.to ?? null)
 const rowTone = (it) => (p.value === it.to || openGroup.value === it.to ? 'bg-secondary text-primary' : it.children?.some((c) => c.to === p.value) ? 'text-primary' : 'text-ink/80 hover:bg-secondary/60')

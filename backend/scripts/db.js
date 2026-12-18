@@ -13,6 +13,7 @@ const cardProductsSql = readFileSync(new URL('../migrations/007_card_products.sq
 const cardIdentitySql = readFileSync(new URL('../migrations/008_card_identity.sql', import.meta.url), 'utf8')
 const cardProductCodeSql = readFileSync(new URL('../migrations/009_card_product_code.sql', import.meta.url), 'utf8')
 const bookCostSql = readFileSync(new URL('../migrations/010_book_cost.sql', import.meta.url), 'utf8')
+const shopeeOrdersSql = readFileSync(new URL('../migrations/011_shopee_orders.sql', import.meta.url), 'utf8')
 const cmd = process.argv[2]
 const config = databaseConfig()
 const url = new URL(config.connectionString)
@@ -69,6 +70,7 @@ try {
   await client.query(cardIdentitySql)
   await client.query(cardProductCodeSql)
   await client.query(bookCostSql)
+  await client.query(shopeeOrdersSql)
   await client.query('COMMIT')
   console.log(exists ? 'Baseline v1 checked and migrations applied' : 'Baseline v1 and migrations installed')
 } catch (e) {

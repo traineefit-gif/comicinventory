@@ -53,3 +53,6 @@ thai_titles*.json
 !backend/scripts/*.sql
 # Internal security audit reports (describe weaknesses; keep out of the public repo)
 AUDIT.md
+
+# sample Shopee emails (contain customer details)
+/email/
