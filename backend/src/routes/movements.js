@@ -30,22 +30,40 @@ const MOVES = `
   LEFT JOIN "MD_book_set_listings" li ON li.id = m.book_set_listing_id
   LEFT JOIN "MD_locations" tl ON tl.id = m.to_location_id`
 
+// The report window: a from/to date range (whole days in Thai time) or the last N days.
+// s and e are SQL expressions for its start and end; the previous window of the same length ends at s.
+const DATE = /^\d{4}-\d{2}-\d{2}$/
+const thaiDay = (n) => `($${n}::date::timestamp AT TIME ZONE 'Asia/Bangkok')`
+function reportWindow(q) {
+  if (q.from !== undefined || q.to !== undefined) {
+    if (!DATE.test(q.from ?? '') || !DATE.test(q.to ?? '') || q.from > q.to) throw new HttpError(400, 'invalid date range')
+    return { s: thaiDay(1), e: `(${thaiDay(2)} + interval '1 day')`, params: [q.from, q.to] }
+  }
+  const days = Math.min(365, Math.max(1, parseInt(q.days, 10) || 30))
+  return { s: `(now() - $1 * interval '1 day')`, e: 'now()', params: [days] }
+}
+
 const pct = (cur, prev) => (prev > 0 ? Math.round(((cur - prev) / prev) * 100) : null)
 
 router.get('/summary', async (req, res) => {
-  const days = Math.min(365, Math.max(1, parseInt(req.query.days, 10) || 30))
+  const { s, e, params } = reportWindow(req.query)
+  const cur = `at >= ${s} AND at < ${e}`
+  const prev = `at >= ${s} - (${e} - ${s}) AND at < ${s}`
   const { rows } = await query(
-    `SELECT count(*) FILTER (WHERE at >= now() - $1 * interval '1 day')::int AS total,
-            count(*) FILTER (WHERE at >= now() - $1 * interval '1 day' AND activity = 'receive')::int AS received,
-            count(*) FILTER (WHERE at >= now() - $1 * interval '1 day' AND activity = 'issue')::int AS issued,
-            count(*) FILTER (WHERE at < now() - $1 * interval '1 day')::int AS p_total,
-            count(*) FILTER (WHERE at < now() - $1 * interval '1 day' AND activity = 'receive')::int AS p_received,
-            count(*) FILTER (WHERE at < now() - $1 * interval '1 day' AND activity = 'issue')::int AS p_issued
-       FROM (${MOVES}) x WHERE at >= now() - 2 * $1 * interval '1 day'`,
-    [days],
+    `SELECT count(*) FILTER (WHERE ${cur})::int AS total,
+            count(*) FILTER (WHERE ${cur} AND activity = 'receive')::int AS received,
+            count(*) FILTER (WHERE ${cur} AND activity = 'issue')::int AS issued,
+            count(*) FILTER (WHERE ${prev})::int AS p_total,
+            count(*) FILTER (WHERE ${prev} AND activity = 'receive')::int AS p_received,
+            count(*) FILTER (WHERE ${prev} AND activity = 'issue')::int AS p_issued
+       FROM (${MOVES}) x WHERE at >= ${s} - (${e} - ${s})`,
+    params,
   )
+  const years = (await query(
+    `SELECT DISTINCT extract(year FROM occurred_at AT TIME ZONE 'Asia/Bangkok')::int AS y FROM "TD_stock_movements" ORDER BY y DESC`)).rows.map((x) => x.y)
   const r = rows[0]
   res.json({
+    years,
     received: r.received, issued: r.issued, total: r.total,
     received_change_pct: pct(r.received, r.p_received),
     issued_change_pct: pct(r.issued, r.p_issued),
@@ -57,7 +75,7 @@ router.get('/summary', async (req, res) => {
 // and sales value of what was issued as a sale (issue unit price × qty), split into books / cards.
 // A book receipt without a line cost falls back to the book's current cost price.
 router.get('/finance', async (req, res) => {
-  const days = Math.min(365, Math.max(1, parseInt(req.query.days, 10) || 30))
+  const { s, e, params } = reportWindow(req.query)
   const { rows } = await query(
     `SELECT kind,
             coalesce(sum(qty) FILTER (WHERE activity = 'receive'), 0)::int AS received,
@@ -73,11 +91,11 @@ router.get('/finance', async (req, res) => {
                       WHERE ri.receipt_id = m.receipt_id AND (ri.book_id = m.book_id OR ri.card_id = m.card_id)
                       ORDER BY ri.id LIMIT 1), b.cost_thb) AS cost
                FROM "TD_stock_movements" m LEFT JOIN "MD_books" b ON b.id = m.book_id
-              WHERE m.occurred_at >= now() - $1 * interval '1 day'
+              WHERE m.occurred_at >= ${s} AND m.occurred_at < ${e}
                 AND m.activity IN ('receive', 'issue') AND m.quantity IS NOT NULL
                 AND (m.book_id IS NOT NULL OR m.card_id IS NOT NULL)) x
       GROUP BY kind`,
-    [days],
+    params,
   )
   const empty = { received: 0, receive_cost: 0, received_unpriced: 0, sold: 0, sales: 0, sold_unpriced: 0, issued_other: 0 }
   const out = { books: { ...empty }, cards: { ...empty } }
@@ -96,8 +114,8 @@ router.get('/', async (req, res) => {
   }
   if (req.query.from && req.query.to && req.query.from > req.query.to) throw new HttpError(400, 'invalid date range')
   if (date.test(req.query.from ?? '') || date.test(req.query.to ?? '')) {
-    if (date.test(req.query.from ?? '')) add('at >= ?::date', req.query.from)
-    if (date.test(req.query.to ?? '')) add(`at < ?::date + interval '1 day'`, req.query.to)
+    if (date.test(req.query.from ?? '')) add(`at >= (?::date::timestamp AT TIME ZONE 'Asia/Bangkok')`, req.query.from)
+    if (date.test(req.query.to ?? '')) add(`at < (?::date::timestamp AT TIME ZONE 'Asia/Bangkok') + interval '1 day'`, req.query.to)
   } else {
     add(`at >= now() - ? * interval '1 day'`, Math.min(365, Math.max(1, parseInt(req.query.days, 10) || 30)))
   }

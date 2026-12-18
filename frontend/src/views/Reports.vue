@@ -3,7 +3,7 @@ import { collectPages } from '@/utils/pagination.js'
 import { movementName } from '@/utils/lang.js'
 import { computed, ref } from 'vue'
 import { api } from '@/api'
-import { t } from '@/i18n'
+import { getLang, t } from '@/i18n'
 import { baht, dayKey, fmtDateTime, fmtDay, num } from '@/utils/format.js'
 import { useLoader } from '@/composables/useLoader.js'
 import ErrorState from '@/components/ErrorState.vue'
@@ -12,30 +12,55 @@ import StatCard from '@/components/StatCard.vue'
 
 const PERIODS = [7, 30, 90]
 const days = ref(30)
+// year 'recent' uses the last N days; a year (and optionally a month) uses that calendar range instead
+const year = ref('recent')
+const month = ref('all')
+const pad = (n) => String(n).padStart(2, '0')
+const range = computed(() => {
+  if (year.value === 'recent') return null
+  const y = Number(year.value)
+  if (month.value === 'all') return { from: `${y}-01-01`, to: `${y}-12-31` }
+  const m = Number(month.value)
+  return { from: `${y}-${pad(m)}-01`, to: `${y}-${pad(m)}-${pad(new Date(y, m, 0).getDate())}` }
+})
+const windowParams = () => range.value ?? { days: days.value }
+const monthName = (m) => new Intl.DateTimeFormat(getLang(), { month: 'long' }).format(new Date(2000, m - 1, 1))
+function setYear() { if (year.value === 'recent') month.value = 'all'; report.load() }
 const kind = ref('all') // all | books | cards: filters every section of the report
 const KINDS = [['all', 'tab.all'], ['books', 'sum.books'], ['cards', 'sum.cards']]
 const print = () => window.print()
 
 const report = useLoader(async (signal) => {
   const [all, mv, moves, loc, sets, money] = await Promise.all([
-    api.summary(signal), api.movementsSummary({ days: days.value }, signal),
-    collectPages(api.listMovements, { days: days.value, limit: 1000 }, signal),
-    api.locationsSummary(signal), api.setsSummary(signal), api.movementsFinance({ days: days.value }, signal),
+    api.summary(signal), api.movementsSummary(windowParams(), signal),
+    collectPages(api.listMovements, { ...windowParams(), limit: 1000 }, signal),
+    api.locationsSummary(signal), api.setsSummary(signal), api.movementsFinance(windowParams(), signal),
   ])
   return { all, mv, moves, loc, sets, money }
 })
 report.load()
 
 // per-day received/issued units, top issued items and units by category, aggregated in the browser
-function aggregate(items, n) {
+const monthKey = (d) => dayKey(d).slice(0, 7)
+function aggregate(items, n, r) {
   const buckets = new Map()
-  const today = new Date(); today.setHours(0, 0, 0, 0)
-  for (let i = n - 1; i >= 0; i--) { const d = new Date(today); d.setDate(d.getDate() - i); buckets.set(dayKey(d), { date: d, in: 0, out: 0 }) }
+  const byMonth = !!r && r.from.endsWith('-01-01') && r.to.endsWith('-12-31')
+  const keyOf = byMonth ? monthKey : dayKey
+  if (byMonth) {
+    const y = Number(r.from.slice(0, 4))
+    for (let m = 0; m < 12; m++) { const d = new Date(y, m, 1); buckets.set(monthKey(d), { date: d, label: monthKey(d), in: 0, out: 0 }) }
+  } else if (r) {
+    const [y, m] = r.from.split('-').map(Number)
+    for (let i = 1; i <= Number(r.to.slice(8)); i++) { const d = new Date(y, m - 1, i); buckets.set(dayKey(d), { date: d, label: fmtDay(d), in: 0, out: 0 }) }
+  } else {
+    const today = new Date(); today.setHours(0, 0, 0, 0)
+    for (let i = n - 1; i >= 0; i--) { const d = new Date(today); d.setDate(d.getDate() - i); buckets.set(dayKey(d), { date: d, label: fmtDay(d), in: 0, out: 0 }) }
+  }
   const top = new Map(), cats = new Map()
   let received = 0, issued = 0
   for (const m of items) {
     if (m.quantity == null) continue
-    const b = buckets.get(dayKey(new Date(m.at)))
+    const b = buckets.get(keyOf(new Date(m.at)))
     const q = Math.abs(m.quantity)
     if (m.activity === 'receive') { received += q; if (b) b.in += q }
     else if (m.activity === 'issue') {
@@ -46,14 +71,16 @@ function aggregate(items, n) {
     }
   }
   const rank = (map, k) => [...map].sort((a, b) => b[1] - a[1]).slice(0, k)
-  return { daily: [...buckets.values()], received, issued, top: rank(top, 5), cats: rank(cats, 5) }
+  return { daily: [...buckets.values()], byMonth, received, issued, top: rank(top, 5), cats: rank(cats, 5) }
 }
 
 const loading = computed(() => report.status.value === 'loading')
 const d = computed(() => report.data.value)
 const kinds = computed(() => (kind.value === 'all' ? ['books', 'cards'] : [kind.value]))
 const moves = computed(() => (d.value?.moves ?? []).filter((m) => kinds.value.includes(m.item_kind)))
-const A = computed(() => (d.value ? aggregate(moves.value, days.value) : null))
+const A = computed(() => (d.value ? aggregate(moves.value, days.value, range.value) : null))
+const years = computed(() => [...new Set([new Date().getFullYear(), ...(d.value?.mv.years ?? [])])].sort((a, b) => b - a))
+const periodLabel = computed(() => (range.value ? (month.value === 'all' ? year.value : `${year.value}-${pad(month.value)} · ${monthName(Number(month.value))}`) : t('mv.days' + days.value)))
 const movesTotal = computed(() => (kind.value === 'all' ? d.value?.mv.total : moves.value.length))
 // money rows: one per kind shown, plus a total row when both are shown
 const FIN_KEYS = ['received', 'receive_cost', 'received_unpriced', 'sold', 'sales', 'sold_unpriced', 'issued_other']
@@ -81,13 +108,19 @@ const seg = [['in_stock', 'bg-success', 'status.in'], ['low_stock', 'bg-warning'
       <div role="tablist" :aria-label="t('rp.kind')" class="flex rounded-xl border border-line bg-surface p-0.5">
         <button v-for="[k, l] in KINDS" :key="k" type="button" role="tab" :aria-selected="kind === k" class="min-h-9 rounded-lg px-3 text-sm font-semibold transition-colors" :class="kind === k ? 'bg-primary text-white' : 'text-ink/70 hover:bg-secondary'" @click="kind = k">{{ t(l) }}</button>
       </div>
-      <label class="flex items-center gap-2 rounded-xl border border-line bg-surface px-3 text-sm font-medium"><Icon name="calendar" :size="18" />{{ t('mv.period') }}:
+      <label class="flex items-center gap-2 rounded-xl border border-line bg-surface px-3 text-sm font-medium"><Icon name="calendar" :size="18" />{{ t('sp.year') }}:
+        <select v-model="year" class="h-10 bg-transparent pr-1 font-semibold focus:outline-none" @change="setYear"><option value="recent">{{ t('rp.recent') }}</option><option v-for="y in years" :key="y" :value="String(y)">{{ y }}</option></select>
+      </label>
+      <label v-if="year === 'recent'" class="flex items-center gap-2 rounded-xl border border-line bg-surface px-3 text-sm font-medium">{{ t('mv.period') }}:
         <select v-model.number="days" class="h-10 bg-transparent pr-1 font-semibold focus:outline-none" @change="report.load()"><option v-for="p in PERIODS" :key="p" :value="p">{{ t('mv.days' + p) }}</option></select>
+      </label>
+      <label v-else class="flex items-center gap-2 rounded-xl border border-line bg-surface px-3 text-sm font-medium">{{ t('sp.month') }}:
+        <select v-model="month" class="h-10 bg-transparent pr-1 font-semibold focus:outline-none" @change="report.load()"><option value="all">{{ t('rp.wholeYear') }}</option><option v-for="m in 12" :key="m" :value="String(m)">{{ pad(m) }} · {{ monthName(m) }}</option></select>
       </label>
       <button type="button" class="btn btn-primary" @click="print"><Icon name="download" :size="16" />{{ t('rp.print') }}</button>
     </div>
   </div>
-  <p class="hidden text-sm print:block">{{ t('rp.generated') }}: {{ fmtDateTime(new Date()) }} · {{ t('mv.days' + days) }} · {{ t(KINDS.find((x) => x[0] === kind)[1]) }}</p>
+  <p class="hidden text-sm print:block">{{ t('rp.generated') }}: {{ fmtDateTime(new Date()) }} · {{ periodLabel }} · {{ t(KINDS.find((x) => x[0] === kind)[1]) }}</p>
 
   <ErrorState v-if="report.status.value === 'error'" @retry="report.load()" />
   <div v-else class="space-y-5">
@@ -142,21 +175,21 @@ const seg = [['in_stock', 'bg-success', 'status.in'], ['low_stock', 'bg-warning'
     <template v-else>
       <div class="grid gap-5 lg:grid-cols-3">
         <section class="card p-5 lg:col-span-2">
-          <h2 class="mb-4 text-base font-bold">{{ t('rp.dailyTitle') }}</h2>
+          <h2 class="mb-4 text-base font-bold">{{ t(A?.byMonth ? 'rp.monthlyTitle' : 'rp.dailyTitle') }}</h2>
           <p v-if="!hasDaily" class="py-8 text-center text-sm text-ink/60">{{ t('rp.noData') }}</p>
           <template v-else>
             <div class="mb-3 flex flex-wrap gap-4 text-xs text-ink/80">
               <span class="flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-full bg-success"></span>{{ t('mv.statIn') }}</span>
               <span class="flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-full bg-danger"></span>{{ t('mv.statOut') }}</span>
-              <span class="ml-auto">{{ t('rp.peak') }}: {{ num(maxDaily) }}</span>
+              <span class="ml-auto">{{ t(A.byMonth ? 'rp.peakMonth' : 'rp.peak') }}: {{ num(maxDaily) }}</span>
             </div>
             <div class="flex h-48 items-end gap-px border-b border-line" role="img" :aria-label="t('rp.dailyTitle')">
-              <div v-for="x in A.daily" :key="x.date" class="flex h-full min-w-0 flex-1 items-end justify-center gap-px" :title="`${fmtDay(x.date)} · ${t('mv.statIn')} ${x.in} · ${t('mv.statOut')} ${x.out}`">
+              <div v-for="x in A.daily" :key="x.date" class="flex h-full min-w-0 flex-1 items-end justify-center gap-px" :title="`${x.label} · ${t('mv.statIn')} ${x.in} · ${t('mv.statOut')} ${x.out}`">
                 <span class="w-full max-w-3 rounded-t bg-success" :style="{ height: (x.in / maxDaily) * 100 + '%' }"></span>
                 <span class="w-full max-w-3 rounded-t bg-danger" :style="{ height: (x.out / maxDaily) * 100 + '%' }"></span>
               </div>
             </div>
-            <div class="mt-1 flex justify-between text-xs text-ink/60"><span>{{ fmtDay(A.daily[0].date) }}</span><span>{{ fmtDay(A.daily[Math.floor(A.daily.length / 2)].date) }}</span><span>{{ fmtDay(A.daily[A.daily.length - 1].date) }}</span></div>
+            <div class="mt-1 flex justify-between text-xs text-ink/60"><span>{{ A.daily[0].label }}</span><span>{{ A.daily[Math.floor(A.daily.length / 2)].label }}</span><span>{{ A.daily[A.daily.length - 1].label }}</span></div>
           </template>
         </section>
         <section class="card p-5">
