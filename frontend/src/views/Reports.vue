@@ -4,7 +4,7 @@ import { movementName } from '@/utils/lang.js'
 import { computed, ref } from 'vue'
 import { api } from '@/api'
 import { t } from '@/i18n'
-import { baht, dayKey, fmtDay, num } from '@/utils/format.js'
+import { baht, dayKey, fmtDateTime, fmtDay, num } from '@/utils/format.js'
 import { useLoader } from '@/composables/useLoader.js'
 import ErrorState from '@/components/ErrorState.vue'
 import Icon from '@/components/Icon.vue'
@@ -87,7 +87,7 @@ const seg = [['in_stock', 'bg-success', 'status.in'], ['low_stock', 'bg-warning'
       <button type="button" class="btn btn-primary" @click="print"><Icon name="download" :size="16" />{{ t('rp.print') }}</button>
     </div>
   </div>
-  <p class="hidden text-sm print:block">{{ t('rp.generated') }}: {{ new Date().toLocaleString() }} · {{ t('mv.days' + days) }} · {{ t(KINDS.find((x) => x[0] === kind)[1]) }}</p>
+  <p class="hidden text-sm print:block">{{ t('rp.generated') }}: {{ fmtDateTime(new Date()) }} · {{ t('mv.days' + days) }} · {{ t(KINDS.find((x) => x[0] === kind)[1]) }}</p>
 
   <ErrorState v-if="report.status.value === 'error'" @retry="report.load()" />
   <div v-else class="space-y-5">

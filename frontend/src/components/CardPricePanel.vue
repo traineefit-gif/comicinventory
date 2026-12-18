@@ -5,6 +5,7 @@ import { api } from '@/api'
 import Icon from '@/components/Icon.vue'
 import CameraScanner from '@/components/CameraScanner.vue'
 import { prepareCardPhoto } from '@/utils/cardPhoto.js'
+import { fmtDateTime } from '@/utils/format.js'
 import { t, getLang } from '@/i18n'
 import { CARD_MARKETS, CURRENCIES, GAMES, MAX_MARKET_OFFERS, amountInBaht, cardKey, externalCardSearch, importMarketBackup, marketSummary, mergeMarketHistory, recognizedGame, safeCard, safeOffer, thaiMarketAverage } from '@/utils/cardMarket.js'
 
@@ -106,7 +107,7 @@ function displayPrice(price, currency) {
 }
 function displayDate(value) {
   const date = new Date(value)
-  return value && Number.isFinite(date.getTime()) ? new Intl.DateTimeFormat(getLang(), { dateStyle: 'medium', timeStyle: 'short' }).format(date) : '–'
+  return value && Number.isFinite(date.getTime()) ? fmtDateTime(date) : '–'
 }
 function refreshResult() {
   mode.value = 'single'
