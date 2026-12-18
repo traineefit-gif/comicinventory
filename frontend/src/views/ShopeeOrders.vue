@@ -1,7 +1,7 @@
 <script setup>
 import { computed, reactive, ref } from 'vue'
 import { api } from '@/api'
-import { t } from '@/i18n'
+import { getLang, t } from '@/i18n'
 import { baht, fmtDateTime, num } from '@/utils/format.js'
 import { useLoader } from '@/composables/useLoader.js'
 import ErrorState from '@/components/ErrorState.vue'
@@ -23,13 +23,14 @@ const STATUS = {
 }
 const DIRECTIONS = [['all', 'tab.all'], ['sale', 'sp.sale'], ['purchase', 'sp.purchase']]
 
-const f = reactive({ direction: 'all', status: 'all', search: '' })
+const f = reactive({ direction: 'all', status: 'all', search: '', year: 'all', month: 'all' })
 const page = ref(1)
 const open = ref(null) // order_sn whose items are expanded
 
-const summary = useLoader((signal) => api.shopeeSummary(signal))
+const periodParams = () => ({ ...(f.year !== 'all' && { year: f.year }), ...(f.month !== 'all' && { month: f.month }) })
+const summary = useLoader((signal) => api.shopeeSummary(periodParams(), signal))
 const orders = useLoader((signal) => api.shopeeOrders({
-  page: page.value, limit: LIMIT,
+  page: page.value, limit: LIMIT, ...periodParams(),
   ...(f.direction !== 'all' && { direction: f.direction }),
   ...(f.status !== 'all' && { status: f.status }),
   ...(f.search.trim() && { search: f.search.trim() }),
@@ -40,7 +41,10 @@ orders.load()
 function refilter() { page.value = 1; orders.load() }
 function go(p) { page.value = p; orders.load() }
 function toggle(sn) { open.value = open.value === sn ? null : sn }
-function reset() { Object.assign(f, { direction: 'all', status: 'all', search: '' }); refilter() }
+function reset() { Object.assign(f, { direction: 'all', status: 'all', search: '', year: 'all', month: 'all' }); refilter(); summary.load() }
+function repeat() { refilter(); summary.load() }
+const monthName = (m) => new Intl.DateTimeFormat(getLang(), { month: 'long' }).format(new Date(2000, m - 1, 1))
+const years = computed(() => summary.data.value?.years ?? [])
 
 const groups = computed(() => summary.data.value?.groups ?? [])
 const count = (fn) => groups.value.filter(fn).reduce((s, g) => s + g.n, 0)
@@ -54,7 +58,7 @@ const stats = computed(() => ({
 const statsLoading = computed(() => summary.status.value === 'loading')
 const items = computed(() => orders.data.value?.items ?? [])
 const pages = computed(() => Math.max(1, Math.ceil((orders.data.value?.total ?? 0) / LIMIT)))
-const filtered = computed(() => f.direction !== 'all' || f.status !== 'all' || !!f.search.trim())
+const filtered = computed(() => f.direction !== 'all' || f.status !== 'all' || f.year !== 'all' || f.month !== 'all' || !!f.search.trim())
 const units = (o) => o.items.reduce((s, it) => s + (it.quantity ?? 0), 0)
 const sel = 'h-10 rounded-xl border border-line bg-surface px-3 pr-2 text-sm font-semibold focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30'
 </script>
@@ -83,6 +87,14 @@ const sel = 'h-10 rounded-xl border border-line bg-surface px-3 pr-2 text-sm fon
       <option value="all">{{ t('sp.allStatus') }}</option>
       <option value="open">{{ t('sp.open') }}</option>
       <option v-for="(v, k) in STATUS" :key="k" :value="k">{{ t(v.key) }}</option>
+    </select>
+    <select v-model="f.year" :aria-label="t('sp.year')" :class="sel" @change="repeat">
+      <option value="all">{{ t('sp.allYears') }}</option>
+      <option v-for="y in years" :key="y" :value="String(y)">{{ y }}</option>
+    </select>
+    <select v-model="f.month" :aria-label="t('sp.month')" :class="sel" @change="repeat">
+      <option value="all">{{ t('sp.allMonths') }}</option>
+      <option v-for="m in 12" :key="m" :value="String(m)">{{ String(m).padStart(2, '0') }} · {{ monthName(m) }}</option>
     </select>
     <form class="ml-auto flex min-w-0 flex-1 items-center gap-2 sm:max-w-sm" @submit.prevent="refilter">
       <input v-model="f.search" type="search" :placeholder="t('sp.searchPh')" :aria-label="t('sp.searchPh')" class="h-10 min-w-0 flex-1 rounded-xl border border-line bg-surface px-3 text-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30">

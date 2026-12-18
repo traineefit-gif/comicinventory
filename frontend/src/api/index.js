@@ -74,7 +74,7 @@ export const api = {
   createLocation: (body) => request('/locations', { method: 'POST', body: JSON.stringify(body) }),
   removeLocation: (id) => request('/locations/' + encodeURIComponent(id), { method: 'DELETE' }),
   movementsSummary: (params, signal) => request('/stock-movements/summary?' + new URLSearchParams(params), { signal }),
-  shopeeSummary: (signal) => request('/shopee/summary', { signal }),
+  shopeeSummary: (params, signal) => request('/shopee/summary?' + new URLSearchParams(params), { signal }),
   shopeeOrders: (params, signal) => request('/shopee/orders?' + new URLSearchParams(params), { signal }),
   movementsFinance: (params, signal) => request('/stock-movements/finance?' + new URLSearchParams(params), { signal }),
   listMovements(params, signal) {

@@ -66,25 +66,43 @@ ingest.post('/', async (req, res) => {
 // ---- list for the web page (behind the normal staff login) ----
 export const router = Router()
 
-router.get('/summary', async (_req, res) => {
+// Year and month filter, read in Thai time, on the order date (or the latest email when the order date is missing).
+const ORDER_TIME = `(coalesce(ordered_at, last_email_at) AT TIME ZONE 'Asia/Bangkok')`
+function period(q, add) {
+  const year = Number(q.year)
+  const month = Number(q.month)
+  if (Number.isInteger(year) && year >= 2000 && year <= 2100) add(`extract(year FROM ${ORDER_TIME}) = ?`, year)
+  if (Number.isInteger(month) && month >= 1 && month <= 12) add(`extract(month FROM ${ORDER_TIME}) = ?`, month)
+}
+function filters() {
+  const where = []
+  const params = []
+  const add = (sql, v) => { params.push(v); where.push(sql.replace('?', '$' + params.length)) }
+  const sql = () => (where.length ? 'WHERE ' + where.join(' AND ') : '')
+  return { where, params, add, sql }
+}
+
+router.get('/summary', async (req, res) => {
+  const f = filters()
+  period(req.query, f.add)
   const { rows } = await query(
     `SELECT direction, status, count(*)::int AS n, coalesce(sum(total), 0)::float AS total, max(last_email_at) AS last_at
-       FROM "TD_shopee_orders" GROUP BY direction, status`)
+       FROM "TD_shopee_orders" ${f.sql()} GROUP BY direction, status`, f.params)
+  const years = (await query(`SELECT DISTINCT extract(year FROM ${ORDER_TIME})::int AS y FROM "TD_shopee_orders" ORDER BY y DESC`)).rows.map((r) => r.y)
   const last = (await query('SELECT max(created_at) AS at FROM "TD_shopee_emails"')).rows[0].at
-  res.json({ groups: rows, last_sync_at: last })
+  res.json({ groups: rows, years, last_sync_at: last })
 })
 
 router.get('/orders', async (req, res) => {
   const { limit, offset } = paging(req.query, 20, 100)
-  const where = []
-  const params = []
-  const add = (sql, v) => { params.push(v); where.push(sql.replace('?', '$' + params.length)) }
+  const { where, params, add, sql } = filters()
+  period(req.query, add)
   if (['sale', 'purchase'].includes(req.query.direction)) add('direction = ?', req.query.direction)
   if (STATUSES.includes(req.query.status)) add('status = ?', req.query.status)
   else if (req.query.status === 'open') where.push("status IN ('confirmed', 'to_ship')")
   const term = String(req.query.search ?? '').trim().slice(0, 100)
   if (term) add('(order_sn ILIKE ? OR counterparty ILIKE $X OR items::text ILIKE $X)'.replaceAll('$X', '$' + (params.length + 1)), likeOf(term))
-  const w = where.length ? 'WHERE ' + where.join(' AND ') : ''
+  const w = sql()
   const total = (await query(`SELECT count(*)::int AS n FROM "TD_shopee_orders" ${w}`, params)).rows[0].n
   const { rows } = await query(
     `SELECT o.order_sn, o.direction, o.status, o.counterparty, o.cod, o.ordered_at, o.items, o.subtotal, o.shipping, o.total, o.last_email_at,
