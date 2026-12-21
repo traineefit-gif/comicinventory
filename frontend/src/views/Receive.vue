@@ -5,6 +5,7 @@ import { MAX_QTY, useReceiptCart } from '@/composables/useReceiptCart.js'
 import { validHttpUrl } from '@/utils/validation.js'
 import { localized, movementName } from '@/utils/lang.js'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { api } from '@/api'
 import { t } from '@/i18n'
 import { search } from '@/stores/search.js'
@@ -81,6 +82,7 @@ async function scan(raw) {
 }
 
 // show the entry form: a looked-up / picked book, or a new one
+let linkPrice = null // selling price sent from a Shopee order, used by the next entry opened
 async function openEntry({ isbn = null, found = false, book = null, draft = {}, manual = false }) {
   const isOld = found, b = book, d = draft
   Object.assign(form, {
@@ -90,6 +92,7 @@ async function openEntry({ isbn = null, found = false, book = null, draft = {}, 
     title_jp: d.title_jp ?? '', title_en: d.title_en ?? '', title_th: d.title_th ?? '',
     author_jp: d.author_jp ?? '', author_en: d.author_en ?? '', author_th: d.author_th ?? '',
   })
+  if (linkPrice != null) { form.price = linkPrice; linkPrice = null }
   formError.value = ''
   aiError.value = ''
   hint.value = ''
@@ -220,9 +223,22 @@ useBookScanner(scan)
 const { data: recent, status: recentStatus, load: loadRecent } = useLoader(signal =>
   api.listMovements({ from: today(), to: today(), activity: 'receive', item_type: 'books', page: 1, limit: 5 }, signal))
 
+// opened from a Shopee order: /books/receive?book=<id>&price=<unit price>
+const route = useRoute()
+const router = useRouter()
+async function fromLink() {
+  const id = String(route.query.book ?? '')
+  if (!/^\d{1,18}$/.test(id)) return
+  const price = Number(route.query.price)
+  linkPrice = route.query.price != null && Number.isFinite(price) && price >= 0 ? String(price) : null
+  router.replace({ query: {} }) // a reload should not open it again
+  try { await choose((await api.bookShelves({ id })).book) } catch (e) { say(e.status === 404 ? t('is.notFound') : t('state.errorBody'), e.status === 404 ? 'warn' : 'err') } finally { linkPrice = null }
+}
+
 const ctrls = []
 onMounted(() => {
   loadRecent()
+  fromLink()
   const c1 = new AbortController(), c2 = new AbortController()
   ctrls.push(c1, c2)
   api.activeLocations(c1.signal).then((rows) => { locations.value = rows }).catch(() => {}) // shelf is optional

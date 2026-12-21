@@ -1,5 +1,6 @@
 <script setup>
 import { computed, reactive, ref } from 'vue'
+import { RouterLink } from 'vue-router'
 import { api } from '@/api'
 import Cover from '@/components/Cover.vue'
 import { getLang, t } from '@/i18n'
@@ -181,6 +182,10 @@ const sel = 'h-10 rounded-xl border border-line bg-surface px-3 pr-2 text-sm fon
                                     <p class="font-semibold">{{ b.volume_label ? t('sp.vol', { v: b.volume_label }) : '–' }}</p>
                                     <p v-if="b.isbn" class="font-mono text-[10px] text-ink/50">{{ b.isbn }}</p>
                                     <p class="mt-0.5"><span class="rounded px-1 py-px font-semibold" :class="stockCls(b.quantity)">{{ t('sp.left', { n: num(b.quantity) }) }}</span><span v-if="b.locations" class="ml-1 text-ink/60">{{ b.locations }}</span></p>
+                                  </div>
+                                  <div class="ml-1 flex flex-col gap-1">
+                                    <RouterLink :to="{ path: '/books/issue', query: { book: b.id, order: o.order_sn, ...(it.price != null && { price: it.price }) } }" class="rounded-md bg-primary/10 px-2 py-1 text-center font-semibold text-primary hover:bg-primary hover:text-white" :aria-label="t('sp.toIssue') + ' ' + it.match.set.title + ' ' + t('sp.vol', { v: b.volume_label })">{{ t('sp.toIssue') }}</RouterLink>
+                                    <RouterLink :to="{ path: '/books/receive', query: { book: b.id, ...(it.price != null && { price: it.price }) } }" class="rounded-md bg-success/10 px-2 py-1 text-center font-semibold text-success hover:bg-success hover:text-white" :aria-label="t('sp.toReceive') + ' ' + it.match.set.title + ' ' + t('sp.vol', { v: b.volume_label })">{{ t('sp.toReceive') }}</RouterLink>
                                   </div>
                                 </li>
                               </ul>
