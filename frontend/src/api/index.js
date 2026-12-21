@@ -111,6 +111,7 @@ export const api = {
   countBook: (id, quantity, { onlyIfUncounted = false } = {}) => request('/books/' + encodeURIComponent(id) + '/count', {
     method: 'POST', body: JSON.stringify({ quantity, ...(onlyIfUncounted && { only_if_uncounted: true }) }),
   }),
+  updateCard: (id, body) => request('/cards/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify(body) }),
   updateBook: (id, body) => request('/books/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify(body) }),
   remove: (kind, id) => request(`/${kind}/` + encodeURIComponent(id), { method: 'DELETE' }),
 }

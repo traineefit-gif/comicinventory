@@ -28,10 +28,11 @@ const collectionCode = "('C' || lpad(id::text, greatest(4, length(id::text)), '0
 export const CARDS_BASE = `
   SELECT id, ${collectionCode} AS card_code, title, subtitle, categories, cover_url, price, location_id, location_code, quantity,
          card_set_id, set_game, set_code, set_name, product_type, ean13, units_per, finish, card_condition, card_number, rarity, language, hp, illustrator, product_code,
-         ${statusSql('quantity')} AS status
+         name_th, name_en, name_jp, ${statusSql('quantity')} AS status
   FROM (
     SELECT c.id, c.title, c.subtitle, c.categories, c.cover_url, c.price_thb AS price, c.location_id, l.code AS location_code, c.quantity_on_hand AS quantity,
            c.card_set_id, cs.game AS set_game, coalesce(cs.code, c.set_code) AS set_code, coalesce(cs.name, c.set_name) AS set_name,
-           c.product_type, c.ean13, c.units_per, c.finish, c.card_condition, c.card_number, c.rarity, c.language, c.hp, c.illustrator, c.product_code
+           c.product_type, c.ean13, c.units_per, c.finish, c.card_condition, c.card_number, c.rarity, c.language, c.hp, c.illustrator, c.product_code,
+           c.name_th, c.name_en, c.name_jp
     FROM "MD_cards" c LEFT JOIN "MD_locations" l ON l.id = c.location_id LEFT JOIN "MD_card_sets" cs ON cs.id = c.card_set_id
   ) c`

@@ -236,6 +236,70 @@ router.patch('/:id/set', async (req, res) => {
   res.json((await query(`SELECT * FROM (${CARDS_BASE}) x WHERE id = $1`, [id])).rows[0])
 })
 
+// ---- edit one card from its detail dialog: only the fields sent change ----
+// The product type stays as received; box / pack fields apply only to boxes and packs, finish / condition only to singles.
+// A new quantity is logged as a receive / issue movement so the history still adds up.
+const CARD_TEXT = { title: 150, subtitle: 300, name_th: 150, name_en: 150, name_jp: 150, set_name: 80, set_code: 40,
+  card_number: 40, rarity: 48, language: 48, illustrator: 80, product_code: 40 }
+router.patch('/:id', async (req, res) => {
+  const id = toId(req.params.id)
+  const body = req.body ?? {}
+  const has = (k) => body[k] !== undefined
+  const set = {}
+  for (const [k, max] of Object.entries(CARD_TEXT)) if (has(k)) set[k] = text(body[k] == null ? '' : String(body[k]), max) || null
+  if (has('title') && !set.title) throw new HttpError(400, 'card name required')
+  if (has('cover_url')) set.cover_url = coverUrl(body.cover_url)
+  if (has('hp')) set.hp = hpOf(body.hp)
+  if (has('finish')) set.finish = oneOf(body.finish, FINISHES, 'invalid card finish')
+  if (has('card_condition')) set.card_condition = oneOf(body.card_condition, CONDITIONS, 'invalid card condition')
+  if (has('ean13')) {
+    const ean = text(body.ean13 == null ? '' : String(body.ean13), 13)
+    if (!EAN13.test(ean)) throw new HttpError(400, 'ean13 must be 13 digits')
+    set.ean13 = ean
+  }
+  if (has('units_per')) {
+    const units = body.units_per == null || body.units_per === '' ? null : Number(body.units_per)
+    if (units != null && (!Number.isInteger(units) || units < 1 || units > 10000)) throw new HttpError(400, 'invalid units per product')
+    set.units_per = units
+  }
+  if (has('price')) set.price_thb = body.price == null || body.price === '' ? null : money(body.price, 9999999)
+  let quantity
+  if (has('quantity') && body.quantity !== '' && body.quantity !== null) {
+    quantity = Number(body.quantity)
+    if (!Number.isInteger(quantity) || quantity < 0 || quantity > 99999) throw new HttpError(400, 'quantity must be 0-99999')
+  }
+  if (!Object.keys(set).length && quantity === undefined) throw new HttpError(400, 'nothing to change')
+
+  await tx(async (c) => {
+    const card = (await c.query('SELECT product_type, quantity_on_hand, location_id FROM "MD_cards" WHERE id = $1 FOR UPDATE', [id])).rows[0]
+    if (!card) throw new HttpError(404, 'not found')
+    const single = card.product_type === 'single'
+    for (const k of single ? ['ean13', 'units_per', 'product_code'] : ['finish', 'card_condition']) {
+      if (k in set) throw new HttpError(400, `${k} does not apply to this product type`)
+    }
+    const cols = Object.keys(set)
+    if (cols.length) {
+      await c.query(`UPDATE "MD_cards" SET ${cols.map((k, i) => `${k} = $${i + 2}`).join(', ')}, updated_at = now() WHERE id = $1`,
+        [id, ...cols.map((k) => set[k])])
+    }
+    if (quantity !== undefined && quantity !== card.quantity_on_hand) {
+      await c.query('UPDATE "MD_cards" SET quantity_on_hand = $1, updated_at = now() WHERE id = $2', [quantity, id])
+      const delta = quantity - (card.quantity_on_hand ?? 0)
+      if (card.quantity_on_hand != null && delta) { // the first count of an uncounted card only records the number
+        const note = 'ปรับยอดคงเหลือจากการแก้ไขข้อมูลการ์ด'
+        await c.query(delta > 0
+          ? `INSERT INTO "TD_stock_movements" (activity, card_id, quantity, to_location_id, note, operator) VALUES ('receive', $1, $2, $3, $4, $5)`
+          : `INSERT INTO "TD_stock_movements" (activity, card_id, quantity, from_location_id, purpose, note, operator) VALUES ('issue', $1, $2, $3, 'other', $4, $5)`,
+        [id, Math.abs(delta), card.location_id, note, req.user.name])
+      }
+    }
+  }).catch((error) => {
+    if (error.code === '23505') throw new HttpError(409, 'ean13 already used by another card')
+    throw error
+  })
+  res.json((await query(`SELECT * FROM (${CARDS_BASE}) x WHERE id = $1`, [id])).rows[0])
+})
+
 router.delete('/:id', async (req, res) => {
   const id = toId(req.params.id)
   await tx(async (c) => {

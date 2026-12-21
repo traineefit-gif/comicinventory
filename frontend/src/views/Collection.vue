@@ -113,7 +113,7 @@ const confirmDelete = async () => {
     </template>
     <RouterLink v-if="!paginated && list.total.value" :to="'/' + kind + '?status=low_stock'" class="mt-2 inline-flex min-h-8 items-center gap-1 text-sm font-semibold text-primary hover:underline">{{ t('books.viewAll') }}<Icon name="chevronRight" :size="16" /></RouterLink>
 
-    <ItemDetail v-if="detail" :item="detail" :kind="kind" @close="detail = null" @changed="onEdited" />
+    <ItemDetail v-if="detail" :item="detail" :kind="kind" @close="detail = null" @changed="onEdited" @delete="toDelete = $event; detail = null" />
     <CameraScanner v-if="cameraOpen" mode="book" @detect="scanBook" @close="cameraOpen = false" />
     <ConfirmDialog v-if="toDelete" :title="t('dialog.deleteTitle')" :body="t('dialog.deleteBody', { name: localized(toDelete, 'title') })" :confirm-label="t('action.confirmDelete')" :on-confirm="confirmDelete" @close="toDelete = null" />
   </section>
