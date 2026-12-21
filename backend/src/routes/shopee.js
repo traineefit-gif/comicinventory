@@ -90,8 +90,12 @@ router.get('/summary', async (req, res) => {
     `SELECT direction, status, count(*)::int AS n, coalesce(sum(total), 0)::float AS total, max(last_email_at) AS last_at
        FROM "TD_shopee_orders" ${f.sql()} GROUP BY direction, status`, f.params)
   const years = (await query(`SELECT DISTINCT extract(year FROM ${ORDER_TIME})::int AS y FROM "TD_shopee_orders" ORDER BY y DESC`)).rows.map((r) => r.y)
-  const last = (await query('SELECT max(created_at) AS at FROM "TD_shopee_emails"')).rows[0].at
-  res.json({ groups: rows, years, last_sync_at: last })
+  // emails count by the day they arrived (Thai time), under the same year and month filter
+  const e = filters()
+  period(req.query, (sql, v) => e.add(sql.replaceAll(ORDER_TIME, "(received_at AT TIME ZONE 'Asia/Bangkok')"), v))
+  const mail = (await query(`SELECT count(*)::int AS n, max(created_at) AS at FROM "TD_shopee_emails" ${e.sql()}`, e.params)).rows[0]
+  const last = e.params.length ? (await query('SELECT max(created_at) AS at FROM "TD_shopee_emails"')).rows[0].at : mail.at
+  res.json({ groups: rows, years, emails: mail.n, last_sync_at: last })
 })
 
 router.get('/orders', async (req, res) => {
