@@ -42,8 +42,6 @@
 | `/books/series/catalog` | ซีรีส์ที่มีหนังสือลงทะเบียน ค้นชื่อไทย อังกฤษ หรือญี่ปุ่น พร้อมจำนวนเล่มที่ลงทะเบียนและภาพปก |
 | `/books/series/catalog/:id/books` | เล่มในซีรีส์ที่เลือก เรียงตามเลขเล่มและแบ่งหน้า พร้อม ISBN และสถานะสต็อก |
 | `/cards` | ค้น title, subtitle และ categories |
-| `/book-sets` | รายการขาย ประกอบด้วย title, volume_range, covers, quantity และ status |
-| `/book-sets/summary` | total และจำนวนแยกสถานะ |
 | `/locations` | กรอง zone, status และค้น code หรือ zone เรียง code หรือ latest |
 | `/locations/summary` | `{total,active,inactive,empty}` กรอง zone ได้ |
 | `/locations/:id/books` | `{location,copies,titles,items}` มีทั้งหนังสือและการ์ด เรียงตามการเปลี่ยนแปลงล่าสุด รับ limit สูงสุด 200 |
@@ -65,10 +63,9 @@
 | POST | `/books/:id/count` | `{quantity}` 0–99999 คืน `{before,after,book}` การนับครั้งแรกที่ไม่เคยมียอดจะไม่สร้างรายการเคลื่อนไหว ฟิลด์ `only_if_uncounted` ต้องเป็น boolean ส่ง `only_if_uncounted: true` เพื่อปฏิเสธด้วย 409 หากเล่มถูกนับไปแล้ว |
 | POST | `/books/shelve` | `{location_id,items:[{book_id,quantity}]}` ย้ายจากยอดยังไม่จัดชั้นไปยังชั้นปลายทางและบันทึก `shelve` ใน transaction เดียว คืน 201 พร้อม `{location_id,code,units}` หรือ 409 เมื่อชั้นไม่พร้อมหรือยอดไม่พอ |
 | PATCH | `/books/:id` | ส่งเฉพาะฟิลด์ที่เปลี่ยน เช่น title_en, title_th, title_jp, author_en, author_th, author_jp, publisher, volume_label, isbn, publication_year, notes, cover_url, price, quantity คืนข้อมูลเล่มล่าสุด หากไม่มีฟิลด์ที่แก้ได้จะตอบ 400 |
-| POST | `/book-sets` | รับ `{title,volume_range,quantity}` คืนรายการขายใหม่ |
 | POST | `/locations` | ระบุ zone เป็น มังงะ หรือ การ์ดเกม พร้อม floor, shelf_no ช่วง 1–99 และ capacity, status ถ้ามี คำนวณ code อัตโนมัติ |
 | PATCH | `/locations/:id` | รับ capacity, floor หรือ status เป็น active หรือ inactive ค่า empty คำนวณจากสินค้าบนชั้น |
-| DELETE | `/books/:id`, `/cards/:id`, `/book-sets/:id`, `/locations/:id` | 204 เมื่อลบสำเร็จ หนังสือและการ์ดลบประวัติที่เกี่ยวข้องด้วย ชั้นที่ยังมีการอ้างอิงจะตอบ 409 |
+| DELETE | `/books/:id`, `/cards/:id`, `/locations/:id` | 204 เมื่อลบสำเร็จ หนังสือและการ์ดลบประวัติที่เกี่ยวข้องด้วย ชั้นที่ยังมีการอ้างอิงจะตอบ 409 |
 | GET | `/stock-movements/summary?days=30` | จำนวนรายการ total, received, issued และร้อยละที่เปลี่ยนจากช่วงก่อนหน้า |
 | GET | `/stock-movements` | กรองด้วย search, days, from, to, item_type, category, activity และ issue_channel พร้อม pagination limit สูงสุด 1000 คืน `{items,total,categories}` วันที่รูปแบบ YYYY-MM-DD มีลำดับก่อน days ช่องทางรับ `shopee`, `facebook` หรือ `none` และเลือกเฉพาะรายการเบิกออก |
 

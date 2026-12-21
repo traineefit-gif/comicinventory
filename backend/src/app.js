@@ -11,7 +11,6 @@ import { router as books } from './routes/books.js'
 import { router as cards } from './routes/cards.js'
 import { router as cardSets } from './routes/card-sets.js'
 import { router as cardPrices } from './routes/card-prices.js'
-import { router as sets } from './routes/sets.js'
 import { router as locations } from './routes/locations.js'
 import { router as movements } from './routes/movements.js'
 import { ingest as shopeeIngest, router as shopee } from './routes/shopee.js'
@@ -69,7 +68,6 @@ app.use('/api/books', books)
 app.use('/api/card-sets', cardSets)
 app.use('/api/cards', cards)
 app.use('/api/card-prices', cardPrices)
-app.use('/api/book-sets', sets)
 app.use('/api/locations', locations)
 app.use('/api/stock-movements', movements)
 app.use('/api/shopee', shopee)

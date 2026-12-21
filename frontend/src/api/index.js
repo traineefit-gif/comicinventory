@@ -39,13 +39,6 @@ export const api = {
     sessionChannel?.postMessage('logout')
   },
   summary: (signal) => request('/dashboard/summary', { signal }),
-  setsSummary: (signal) => request('/book-sets/summary', { signal }),
-  listSets({ search = '', sort = 'title', page = 1, limit = 10, status = 'all' }, signal) {
-    const q = new URLSearchParams({ sort, page, limit })
-    if (search) q.set('search', search)
-    if (status !== 'all') q.set('status', status)
-    return request('/book-sets?' + q, { signal })
-  },
   listCardSets: ({ search = '', page = 1, limit = 20 }, signal) => {
     const q = new URLSearchParams({ page, limit })
     if (search) q.set('search', search)
@@ -57,8 +50,6 @@ export const api = {
   updateCardSet: (id, body) => request('/card-sets/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify(body) }),
   removeCardSet: (id) => request('/card-sets/' + encodeURIComponent(id), { method: 'DELETE' }),
   setCardSet: (cardId, setId) => request('/cards/' + encodeURIComponent(cardId) + '/set', { method: 'PATCH', body: JSON.stringify({ card_set_id: setId }) }),
-  createSet: (body) => request('/book-sets', { method: 'POST', body: JSON.stringify(body) }),
-  removeSet: (id) => request('/book-sets/' + encodeURIComponent(id), { method: 'DELETE' }),
   allLocations: signal => collectPages(api.listLocations, { limit: 100, sort: 'code' }, signal),
   async activeLocations(signal) {
     return (await api.allLocations(signal)).filter(l => l.status !== 'inactive')

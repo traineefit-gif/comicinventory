@@ -31,12 +31,12 @@ const KINDS = [['all', 'tab.all'], ['books', 'sum.books'], ['cards', 'sum.cards'
 const print = () => window.print()
 
 const report = useLoader(async (signal) => {
-  const [all, mv, moves, loc, sets, money] = await Promise.all([
+  const [all, mv, moves, loc, money] = await Promise.all([
     api.summary(signal), api.movementsSummary(windowParams(), signal),
     collectPages(api.listMovements, { ...windowParams(), limit: 1000 }, signal),
-    api.locationsSummary(signal), api.setsSummary(signal), api.movementsFinance(windowParams(), signal),
+    api.locationsSummary(signal), api.movementsFinance(windowParams(), signal),
   ])
-  return { all, mv, moves, loc, sets, money }
+  return { all, mv, moves, loc, money }
 })
 report.load()
 
@@ -219,7 +219,7 @@ const seg = [['in_stock', 'bg-success', 'status.in'], ['low_stock', 'bg-warning'
         </section>
         <section class="card p-5">
           <h2 class="mb-4 text-base font-bold">{{ t('rp.others') }}</h2>
-          <div v-for="[label, v, tot] in [[t('loc.statActive'), d.loc.active, d.loc.total], [t('loc.statEmpty'), d.loc.empty, d.loc.total], [t('sets.statIn'), d.sets.in_stock, d.sets.total], [t('sets.statLow'), d.sets.low_stock, d.sets.total], [t('sets.statOut'), d.sets.out_of_stock, d.sets.total]]" :key="label"
+          <div v-for="[label, v, tot] in [[t('loc.statActive'), d.loc.active, d.loc.total], [t('loc.statEmpty'), d.loc.empty, d.loc.total]]" :key="label"
             class="flex items-center justify-between border-b border-line py-2 text-sm last:border-0">
             <span class="text-ink/80">{{ label }}</span><span class="font-semibold">{{ num(v) }}<span class="font-normal text-ink/60"> / {{ num(tot) }}</span></span>
           </div>

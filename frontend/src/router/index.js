@@ -11,7 +11,6 @@ export const routes = [
   { path: '/books/issue', component: () => import('@/views/Issue.vue') },
   { path: '/cards/receive', component: () => import('@/views/CardReceive.vue') },
   { path: '/cards/issue', component: () => import('@/views/CardIssue.vue') },
-  { path: '/series', component: () => import('@/views/Sets.vue') },
   { path: '/locations', component: () => import('@/views/Locations.vue') },
   { path: '/shelving', component: () => import('@/views/Shelving.vue') },
   { path: '/stock-count', component: () => import('@/views/StockCount.vue') },
