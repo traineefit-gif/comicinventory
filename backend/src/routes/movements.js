@@ -8,7 +8,7 @@ export const router = Router()
 const MOVES = `
   SELECT m.id, m.occurred_at AS at, m.activity, m.quantity, m.issue_channel, coalesce(m.note, '') AS note, coalesce(m.operator, '') AS operator,
     CASE WHEN m.card_id IS NOT NULL THEN 'cards'
-         WHEN m.book_id IS NOT NULL OR m.book_set_listing_id IS NOT NULL THEN 'books'
+         WHEN m.book_id IS NOT NULL THEN 'books'
          WHEN tl.zone = 'การ์ดเกม' THEN 'cards' ELSE 'books' END AS item_kind,
     coalesce(nullif(b.title_jp, ''), nullif(bs.title_jp, '')) AS title_jp,
     coalesce(nullif(b.title_en, ''), nullif(bs.title_en, '')) AS title_en,
@@ -17,17 +17,14 @@ const MOVES = `
     CASE WHEN b.id IS NOT NULL THEN coalesce(nullif(b.title_en, ''), nullif(b.title_th, ''), nullif(b.title_jp, ''), '')
               || CASE WHEN b.volume_label IS NOT NULL THEN ' เล่ม ' || b.volume_label ELSE '' END
          WHEN c.id IS NOT NULL THEN c.title
-         WHEN li.id IS NOT NULL THEN coalesce(li.title, '')
          ELSE 'จัดเข้าชั้น ' || coalesce(tl.code, '') END AS name,
     CASE WHEN b.id IS NOT NULL THEN coalesce(b.categories[1], 'ทั่วไป')
          WHEN c.id IS NOT NULL THEN coalesce(c.categories[1], 'ทั่วไป')
-         WHEN li.id IS NOT NULL THEN 'เซ็ตหนังสือ'
          ELSE coalesce(tl.zone, 'ทั่วไป') END AS category
   FROM "TD_stock_movements" m
   LEFT JOIN "MD_books" b ON b.id = m.book_id
   LEFT JOIN "MD_book_sets" bs ON bs.id = b.book_set_id
   LEFT JOIN "MD_cards" c ON c.id = m.card_id
-  LEFT JOIN "MD_book_set_listings" li ON li.id = m.book_set_listing_id
   LEFT JOIN "MD_locations" tl ON tl.id = m.to_location_id`
 
 // The report window: a from/to date range (whole days in Thai time) or the last N days.

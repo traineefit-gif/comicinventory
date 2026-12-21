@@ -339,7 +339,6 @@ router.delete('/:id', async (req, res) => {
   const found = await tx(async (c) => {
     if (!(await c.query('SELECT 1 FROM "MD_books" WHERE id = $1 FOR UPDATE', [id])).rowCount) return 0
     for (const sql of [
-      'DELETE FROM "MD_book_set_listing_books" WHERE book_id = $1',
       'DELETE FROM "TD_stock_movements" WHERE book_id = $1',
       'DELETE FROM "TD_stock_receipt_items" WHERE book_id = $1',
       'DELETE FROM "TD_price_history" WHERE book_id = $1',
