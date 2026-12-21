@@ -4,6 +4,7 @@ import { query, tx } from '../db.js'
 import { HttpError, likeOf, paging } from '../lib/http.js'
 import { limiter } from '../middleware/access.js'
 import { parseShopeeEmail } from '../lib/shopee-email.js'
+import { matchSet, pickBooks, titleIndex, volumesOf } from '../lib/shopee-match.js'
 
 const SYNC_KEY = process.env.SHOPEE_SYNC_KEY?.trim() || ''
 const digest = (s) => createHash('sha256').update(String(s)).digest()
@@ -110,5 +111,53 @@ router.get('/orders', async (req, res) => {
                         FROM "TD_shopee_emails" e WHERE e.order_sn = o.order_sn), '[]') AS history
        FROM "TD_shopee_orders" o ${w}
       ORDER BY coalesce(o.ordered_at, o.last_email_at) DESC, o.id DESC LIMIT ${limit} OFFSET ${offset}`, params)
+  await attachMatches(rows)
   res.json({ items: rows, total })
 })
+
+// ---- which inventory books each order line refers to (read only: stock is not changed) ----
+// Series titles are read once a few minutes; books and stock are read fresh for the sets on the page.
+const INDEX_TTL = 5 * 60 * 1000
+let titles = { at: 0, index: null, pending: null }
+async function seriesIndex() {
+  if (titles.index && Date.now() - titles.at < INDEX_TTL) return titles.index
+  titles.pending ??= query(`SELECT s.id, s.title_jp, s.title_en, s.title_th, count(b.id)::int AS books
+                           FROM "MD_book_sets" s LEFT JOIN "MD_books" b ON b.book_set_id = s.id GROUP BY s.id`)
+    .then(({ rows }) => { titles = { at: Date.now(), index: titleIndex(rows), pending: null }; return titles.index })
+    .catch((e) => { titles.pending = null; throw e })
+  return titles.pending
+}
+
+async function attachMatches(orders) {
+  const index = await seriesIndex()
+  const lines = []
+  for (const o of orders) {
+    for (const it of o.items ?? []) {
+      const set = it?.name ? matchSet(it.name, index) : null
+      lines.push([it, set])
+    }
+  }
+  const setIds = [...new Set(lines.filter(([, s]) => s).map(([, s]) => String(s.id)))]
+  const bySet = new Map()
+  if (setIds.length) {
+    const { rows } = await query(
+      `SELECT b.id, b.book_set_id, b.isbn, b.volume_label, b.cover_url,
+              coalesce(sum(i.quantity_on_hand), 0)::int AS quantity,
+              string_agg(DISTINCT l.code, ', ' ORDER BY l.code) FILTER (WHERE i.quantity_on_hand > 0) AS locations
+         FROM "MD_books" b
+         LEFT JOIN "TD_book_inventory" i ON i.book_id = b.id
+         LEFT JOIN "MD_locations" l ON l.id = i.location_id
+        WHERE b.book_set_id = ANY($1::bigint[])
+        GROUP BY b.id ORDER BY b.id`, [setIds])
+    for (const b of rows) {
+      const k = String(b.book_set_id)
+      if (!bySet.has(k)) bySet.set(k, [])
+      bySet.get(k).push({ id: b.id, isbn: b.isbn, volume_label: b.volume_label, cover_url: b.cover_url, quantity: b.quantity, locations: b.locations })
+    }
+  }
+  for (const [it, set] of lines) {
+    if (!set) { it.match = null; continue }
+    const picked = pickBooks(bySet.get(String(set.id)) ?? [], volumesOf(it.name, it.option))
+    it.match = { set: { id: set.id, title: set.title_jp || set.title_en || set.title_th }, ...picked }
+  }
+}

@@ -1,6 +1,7 @@
 <script setup>
 import { computed, reactive, ref } from 'vue'
 import { api } from '@/api'
+import Cover from '@/components/Cover.vue'
 import { getLang, t } from '@/i18n'
 import { baht, fmtDateTime, num } from '@/utils/format.js'
 import { useLoader } from '@/composables/useLoader.js'
@@ -59,6 +60,8 @@ const statsLoading = computed(() => summary.status.value === 'loading')
 const items = computed(() => orders.data.value?.items ?? [])
 const pages = computed(() => Math.max(1, Math.ceil((orders.data.value?.total ?? 0) / LIMIT)))
 const filtered = computed(() => f.direction !== 'all' || f.status !== 'all' || f.year !== 'all' || f.month !== 'all' || !!f.search.trim())
+// stock tone for one matched book: none left, or some on the shelf
+const stockCls = (q) => (q > 0 ? 'bg-success/10 text-success' : 'bg-danger/10 text-danger')
 const units = (o) => o.items.reduce((s, it) => s + (it.quantity ?? 0), 0)
 const sel = 'h-10 rounded-xl border border-line bg-surface px-3 pr-2 text-sm font-semibold focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30'
 </script>
@@ -167,7 +170,25 @@ const sel = 'h-10 rounded-xl border border-line bg-surface px-3 pr-2 text-sm fon
                       <tbody>
                         <tr v-for="(it, i) in o.items" :key="i" class="border-t border-line align-top">
                           <td class="px-3 py-2 text-ink/50">{{ i + 1 }}</td>
-                          <td class="px-3 py-2"><p class="font-medium">{{ it.name }}</p><p v-if="it.option" class="text-ink/60">{{ it.option }}</p></td>
+                          <td class="px-3 py-2">
+                            <p class="font-medium">{{ it.name }}</p><p v-if="it.option" class="text-ink/60">{{ it.option }}</p>
+                            <div v-if="it.match" class="mt-1.5 rounded-md border border-line bg-bg/60 p-2">
+                              <p class="flex flex-wrap items-center gap-1 text-ink/70"><Icon name="book" :size="13" />{{ t('sp.inStock') }} <span class="font-semibold text-ink">{{ it.match.set.title }}</span></p>
+                              <ul v-if="it.match.books.length" class="mt-1.5 flex flex-wrap gap-2">
+                                <li v-for="b in it.match.books" :key="b.id" class="flex items-center gap-2 rounded-md border border-line bg-surface p-1 pr-2">
+                                  <Cover :src="b.cover_url" :title="it.match.set.title" :volume="b.volume_label" class="h-10 w-7 shrink-0 rounded" />
+                                  <div class="leading-tight">
+                                    <p class="font-semibold">{{ b.volume_label ? t('sp.vol', { v: b.volume_label }) : '–' }}</p>
+                                    <p v-if="b.isbn" class="font-mono text-[10px] text-ink/50">{{ b.isbn }}</p>
+                                    <p class="mt-0.5"><span class="rounded px-1 py-px font-semibold" :class="stockCls(b.quantity)">{{ t('sp.left', { n: num(b.quantity) }) }}</span><span v-if="b.locations" class="ml-1 text-ink/60">{{ b.locations }}</span></p>
+                                  </div>
+                                </li>
+                              </ul>
+                              <p v-if="it.match.missing.length" class="mt-1 text-warning">{{ t('sp.notInStock', { v: it.match.missing.join(', ') }) }}</p>
+                              <p v-if="!it.match.books.length && !it.match.missing.length" class="mt-1 text-ink/60">{{ t('sp.noVolume') }}</p>
+                            </div>
+                            <p v-else-if="it.match === null" class="mt-1 flex items-center gap-1 text-ink/50"><Icon name="search" :size="12" />{{ t('sp.noMatch') }}</p>
+                          </td>
                           <td class="px-3 py-2 text-right tabular-nums">{{ num(it.quantity) }}</td>
                           <td class="whitespace-nowrap px-3 py-2 text-right tabular-nums">{{ it.price == null ? '–' : baht(it.price) }}</td>
                           <td class="whitespace-nowrap px-3 py-2 text-right font-semibold tabular-nums">{{ it.price == null ? '–' : baht(it.price * it.quantity) }}</td>
