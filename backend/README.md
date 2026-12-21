@@ -48,3 +48,14 @@ pg_restore --exit-on-error --single-transaction --no-owner --no-acl -d $env:EMPT
 ```
 
 กู้เฉพาะฐานใหม่ ทบทวนสิทธิ์และเจ้าของแยกต่างหากเพราะ dump นี้ไม่เก็บ ACL ตั้ง DATABASE_URL ไปยังฐานกู้คืน ตรวจ `db:audit` เปรียบเทียบจำนวนรายการ ยอดและประวัติ แล้วลองระบบด้วยบัญชี runtime ก่อนสลับปลายทาง เก็บฐานเดิมไว้จนยืนยันผลและบันทึกเวลาที่กู้ได้จริง
+
+## แก้โปรไฟล์พนักงาน (เฉพาะ dev, ใช้ในเครื่องเท่านั้น)
+
+`npm run staff-admin --prefix backend` เปิดหน้าแก้ `staff_private."MD_Staff"` ที่ http://localhost:5180 (ไม่ deploy ขึ้นเว็บจริง)
+
+1. ใส่ `DEV_EMAILS=อีเมล1,อีเมล2` ใน `backend/.env` เฉพาะบัญชี Google ของ dev ที่ให้เข้าได้
+2. เพิ่ม `http://localhost:5180` ใน **Authorized JavaScript origins** ของ OAuth client เดียวกับ `GOOGLE_CLIENT_ID`
+3. แก้ได้เฉพาะข้อมูลงาน (ชื่อ อีเมล ตำแหน่ง แผนก สิทธิ์ สถานะ วันที่) ไม่อ่านหรือแก้ `MD_PersonInfo` ไม่มีการลบ ให้เปลี่ยน `Status` เป็น `Resigned` แทน
+4. ทุกการแก้บันทึกใน `backend/.data/staff-admin.log` (ใคร แก้ใคร ช่องไหน) เว็บคลังเห็นสิทธิ์และสถานะใหม่ภายในประมาณ 30 วินาที
+
+เครื่องมือนี้ฟังเฉพาะ 127.0.0.1 และไม่ยอมเริ่มเมื่อ `NODE_ENV=production`

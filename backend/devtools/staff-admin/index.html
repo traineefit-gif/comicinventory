@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Staff Admin (dev)</title>
+<style>
+  :root { --bg:#f6f7fb; --card:#fff; --ink:#1d2433; --mute:#667085; --line:#e4e7ec; --pri:#2563eb; --ok:#16a34a; --bad:#dc2626; --warn:#d97706 }
+  * { box-sizing: border-box }
+  body { margin:0; font:14px/1.45 system-ui, "Noto Sans Thai", sans-serif; background:var(--bg); color:var(--ink) }
+  header { display:flex; align-items:center; gap:12px; padding:12px 20px; background:#111827; color:#fff }
+  header h1 { margin:0; font-size:16px } header .tag { background:var(--warn); color:#fff; border-radius:6px; padding:2px 8px; font-size:12px; font-weight:600 }
+  header .me { margin-left:auto; font-size:13px; opacity:.85 } header button { margin-left:8px }
+  main { padding:16px 20px; display:grid; gap:16px; grid-template-columns:minmax(0,1fr) 420px; align-items:start }
+  @media (max-width: 1000px) { main { grid-template-columns:1fr } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px }
+  .bar { display:flex; gap:8px; padding:12px; border-bottom:1px solid var(--line); flex-wrap:wrap }
+  input, select, textarea { font:inherit; border:1px solid var(--line); border-radius:8px; padding:7px 9px; background:#fff; color:inherit; width:100% }
+  .bar input { flex:1; min-width:180px; width:auto } .bar select { width:auto }
+  button { font:inherit; font-weight:600; border:1px solid var(--line); background:#fff; border-radius:8px; padding:7px 12px; cursor:pointer }
+  button.pri { background:var(--pri); color:#fff; border-color:var(--pri) } button:disabled { opacity:.5; cursor:default }
+  table { width:100%; border-collapse:collapse } th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top }
+  th { font-size:12px; color:var(--mute); background:#f9fafb } tbody tr { cursor:pointer } tbody tr:hover { background:#f5f8ff } tr.sel { background:#e8efff }
+  .pill { display:inline-block; border-radius:999px; padding:1px 8px; font-size:12px; font-weight:600 }
+  .Available { background:#dcfce7; color:var(--ok) } .Resigned { background:#f3f4f6; color:var(--mute) }
+  .Admin, .Owner { background:#fef3c7; color:var(--warn) }
+  .mute { color:var(--mute); font-size:12px }
+  form { padding:14px; display:grid; gap:10px } form h2 { margin:0; font-size:15px }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px } label { display:grid; gap:3px; font-size:12px; color:var(--mute) }
+  label.wide { grid-column:1 / -1 } label.changed input, label.changed select, label.changed textarea { border-color:var(--pri); background:#f5f8ff }
+  .msg { padding:8px 10px; border-radius:8px; font-size:13px } .msg.ok { background:#dcfce7; color:var(--ok) } .msg.err { background:#fee2e2; color:var(--bad) }
+  .center { display:grid; place-items:center; min-height:70vh; text-align:center; gap:12px }
+  .hidden { display:none !important }
+</style>
+</head>
+<body>
+<header>
+  <h1>Staff Admin</h1><span class="tag">DEV · LOCAL</span>
+  <span class="me" id="me"></span><button id="logout" class="hidden" type="button">ออกจากระบบ</button>
+</header>
+
+<section id="login" class="center">
+  <div>
+    <p>แก้ไขโปรไฟล์พนักงาน (staff_private."MD_Staff")<br><span class="mute">เข้าได้เฉพาะบัญชี Google ที่อยู่ใน DEV_EMAILS</span></p>
+    <div id="gbtn"></div>
+    <p id="loginMsg" class="msg err hidden"></p>
+  </div>
+</section>
+
+<main id="app" class="hidden">
+  <section class="card">
+    <div class="bar">
+      <input id="q" type="search" placeholder="ค้นหา ID ชื่อ อีเมล ตำแหน่ง…" aria-label="ค้นหา">
+      <select id="fStatus" aria-label="สถานะ"><option value="">ทุกสถานะ</option><option>Available</option><option>Resigned</option></select>
+      <button id="add" type="button" class="pri">+ เพิ่มพนักงาน</button>
+    </div>
+    <div style="overflow-x:auto">
+      <table>
+        <thead><tr><th>ID</th><th>ชื่อ</th><th>อีเมล</th><th>ตำแหน่ง / แผนก</th><th>สิทธิ์</th><th>สถานะ</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <p class="mute" id="count" style="padding:8px 12px;margin:0"></p>
+  </section>
+
+  <section class="card">
+    <form id="form" class="hidden" autocomplete="off">
+      <h2 id="formTitle"></h2>
+      <div id="formMsg" class="msg hidden"></div>
+      <div class="grid" id="fields"></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button type="button" id="cancel">ยกเลิก</button>
+        <button type="submit" class="pri" id="save">บันทึก</button>
+      </div>
+      <p class="mute">การเปลี่ยน สิทธิ์ / สถานะ / อีเมล มีผลกับการล็อกอินเว็บคลังภายในประมาณ 30 วินาที</p>
+    </form>
+    <p id="empty" class="mute" style="padding:14px;margin:0">เลือกพนักงานจากตารางเพื่อแก้ไข</p>
+  </section>
+</main>
+
+<datalist id="dl-HireType"></datalist><datalist id="dl-Department"></datalist><datalist id="dl-JobTitle"></datalist><datalist id="dl-Language"></datalist>
+<script src="https://accounts.google.com/gsi/client" async></script>
+<script src="/app.js" type="module"></script>
+</body>
+</html>
