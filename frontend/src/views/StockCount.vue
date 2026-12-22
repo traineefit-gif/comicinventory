@@ -270,8 +270,9 @@ const INP = 'h-10 w-16 rounded-xl border border-line bg-surface px-1 text-center
     </div>
   </CameraScanner>
 
+  <!-- min-w-0: a long book title must truncate, not widen the column past the screen -->
   <div class="grid items-start gap-5 lg:grid-cols-3">
-    <div class="space-y-4 lg:col-span-2">
+    <div class="min-w-0 space-y-4 lg:col-span-2">
       <StatusTabs :model-value="list.status.value" :counts="counts" :defs="TABS" @update:model-value="list.setStatus" />
 
       <div v-if="list.state.value === 'loading'" role="status" :aria-label="t('state.loading')" class="space-y-2"><div v-for="i in 5" :key="i" class="skeleton h-20"></div></div>
@@ -281,7 +282,7 @@ const INP = 'h-10 w-16 rounded-xl border border-line bg-surface px-1 text-center
         <ul class="space-y-2">
           <li v-for="b in list.items.value" :key="b.id" tabindex="-1" class="card flex flex-wrap items-center gap-3 p-3" :class="row(b).fromScan ? 'ring-1 ring-primary' : row(b).saved ? 'border border-success/40' : ''">
             <Cover :src="b.cover_url" :title="localized(b, 'title')" :volume="b.volume" class="h-16 w-12 shrink-0 rounded-md" />
-            <div class="min-w-0 flex-1">
+            <div class="min-w-0 flex-1 basis-40">
               <p class="truncate font-semibold" :title="name(b)">{{ name(b) }}</p>
               <p class="text-xs text-ink/60">ISBN {{ b.isbn || '–' }}<template v-if="b.location_code"> · {{ b.location_code }}</template></p>
               <p class="mt-1 flex flex-wrap items-center gap-2 text-xs">
@@ -290,7 +291,7 @@ const INP = 'h-10 w-16 rounded-xl border border-line bg-surface px-1 text-center
                 <span v-if="row(b).saved" class="rounded-full px-2 py-0.5 font-semibold" :class="diffClass(row(b).saved)">{{ t('ct.saved') }} · {{ diffText(row(b).saved) }}</span>
               </p>
             </div>
-            <form class="flex items-center gap-2" novalidate @submit.prevent="save(b)">
+            <form class="flex items-center gap-2 max-sm:w-full max-sm:justify-end" novalidate @submit.prevent="save(b)">
               <label class="sr-only" :for="'cnt-' + b.id">{{ t('ct.counted') }} {{ name(b) }}</label>
               <button type="button" class="btn !min-h-10 w-9 !px-0" :aria-label="t('rc.dec')" :disabled="row(b).busy || Number(row(b).value === '' ? b.quantity : row(b).value) <= 0" @click="adjust(b, -1)"><Icon name="minus" :size="16" /></button>
               <input :id="'cnt-' + b.id" :ref="setInput(b.id)" v-model.number="row(b).value" :disabled="row(b).busy" type="number" min="0" :max="MAX_COUNT" step="1" inputmode="numeric" placeholder="—" :class="INP">
@@ -312,7 +313,7 @@ const INP = 'h-10 w-16 rounded-xl border border-line bg-surface px-1 text-center
     </div>
 
     <!-- counted on this visit -->
-    <aside class="card p-4 lg:sticky lg:top-4">
+    <aside class="card min-w-0 p-4 lg:sticky lg:top-4">
       <h2 class="mb-3 flex items-center gap-2 font-bold"><Icon name="history" :size="18" class="text-primary" />{{ t('ct.sessionTitle') }}</h2>
       <p v-if="!session.length" class="py-6 text-center text-sm text-ink/60">{{ t('ct.sessionEmpty') }}</p>
       <ul v-else class="max-h-[60vh] divide-y divide-line overflow-y-auto">
