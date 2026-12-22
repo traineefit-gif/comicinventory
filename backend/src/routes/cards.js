@@ -263,19 +263,24 @@ router.patch('/:id', async (req, res) => {
     set.units_per = units
   }
   if (has('price')) set.price_thb = body.price == null || body.price === '' ? null : money(body.price, 9999999)
+  const category = has('category') ? text(body.category == null ? '' : String(body.category), 64) : undefined
   let quantity
   if (has('quantity') && body.quantity !== '' && body.quantity !== null) {
     quantity = Number(body.quantity)
     if (!Number.isInteger(quantity) || quantity < 0 || quantity > 99999) throw new HttpError(400, 'quantity must be 0-99999')
   }
-  if (!Object.keys(set).length && quantity === undefined) throw new HttpError(400, 'nothing to change')
+  if (!Object.keys(set).length && quantity === undefined && category === undefined) throw new HttpError(400, 'nothing to change')
 
   await tx(async (c) => {
-    const card = (await c.query('SELECT product_type, quantity_on_hand, location_id FROM "MD_cards" WHERE id = $1 FOR UPDATE', [id])).rows[0]
+    const card = (await c.query('SELECT product_type, quantity_on_hand, location_id, categories FROM "MD_cards" WHERE id = $1 FOR UPDATE', [id])).rows[0]
     if (!card) throw new HttpError(404, 'not found')
     const single = card.product_type === 'single'
-    for (const k of single ? ['ean13', 'units_per', 'product_code'] : ['finish', 'card_condition']) {
-      if (k in set) throw new HttpError(400, `${k} does not apply to this product type`)
+    for (const k of single ? ['ean13', 'units_per', 'product_code'] : ['finish', 'card_condition', 'category']) {
+      if (k in set || (k === 'category' && category !== undefined)) throw new HttpError(400, `${k} does not apply to this product type`)
+    }
+    if (category !== undefined) { // replaces the first category and keeps the others
+      const rest = (card.categories ?? []).slice(1).filter((x) => x.toLowerCase() !== category.toLowerCase())
+      set.categories = category ? [category, ...rest] : rest
     }
     const cols = Object.keys(set)
     if (cols.length) {

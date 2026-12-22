@@ -7,6 +7,7 @@ import { baht } from '@/utils/format.js'
 import { t } from '@/i18n'
 import { localized } from '@/utils/lang.js'
 import { user } from '@/stores/session.js'
+import { describeCard } from '@/utils/cardDescribe.js'
 import Cover from '@/components/Cover.vue'
 import Icon from '@/components/Icon.vue'
 import Modal from '@/components/Modal.vue'
@@ -23,27 +24,33 @@ const unit = computed(() => t(props.kind === 'cards' ? 'unit.cards' : 'unit.book
 // Edit form. Only the fields that changed are sent.
 const FIELDS = ['isbn', 'title_en', 'title_th', 'title_jp', 'author_en', 'author_th', 'author_jp', 'publisher', 'volume_label', 'publication_year', 'publication_language', 'notes', 'cover_url', 'price', 'cost', 'quantity']
 // cards: the product type stays as received, so a single shows finish / condition and a box / pack its barcode fields
-const isSingle = computed(() => (props.item.product_type ?? 'single') === 'single')
-const CARD_FIELDS = computed(() => ['title', 'subtitle', 'name_th', 'name_en', 'name_jp', 'set_code', 'set_name', 'card_number', 'rarity', 'language', 'hp', 'illustrator',
-  ...(isSingle.value ? ['finish', 'card_condition'] : ['ean13', 'product_code', 'units_per']), 'cover_url', 'price', 'quantity'])
+// The same fields as the receive form for that type; the line under the name ("subtitle") is rebuilt from them, not typed.
+const cardKind = computed(() => props.item.product_type ?? 'single')
+const isSingle = computed(() => cardKind.value === 'single')
+const CARD_FIELDS = computed(() => (isSingle.value
+  ? ['title', 'category', 'set_name', 'set_code', 'card_number', 'rarity', 'language', 'hp', 'illustrator']
+  : ['title', 'product_code', 'ean13', 'set_code', 'units_per', 'language']).concat('cover_url', 'price', 'quantity'))
+const fieldValue = (k) => (k === 'category' ? props.item.categories?.[0] : props.item[k])
+const cardSummary = computed(() => describeCard(cardKind.value, { ...props.item, ...Object.fromEntries(Object.entries(ed.f).map(([k, v]) => [k, str(v).trim()])) }))
 const fieldsOf = () => (props.kind === 'cards' ? CARD_FIELDS.value : FIELDS)
 const ed = reactive({ on: false, busy: false, error: '', f: {} })
 const str = (v) => (v == null ? '' : String(v))
 function startEdit() {
-  Object.assign(ed, { on: true, busy: false, error: '', f: Object.fromEntries(fieldsOf().map((k) => [k, str(props.item[k])])) })
+  Object.assign(ed, { on: true, busy: false, error: '', f: Object.fromEntries(fieldsOf().map((k) => [k, str(props.kind === 'cards' ? fieldValue(k) : props.item[k])])) })
 }
 async function saveCard() {
   const f = ed.f
   if (!f.title.trim()) { ed.error = t('ce.nameRequired'); return }
   if (!isSingle.value && !/^[0-9]{13}$/.test(f.ean13.trim())) { ed.error = t('ce.eanInvalid'); return }
-  const hp = f.hp.trim()
+  const hp = str(f.hp).trim()
   if (hp && !(Number.isInteger(+hp) && +hp >= 1 && +hp <= 99999)) { ed.error = t('ce.hpInvalid'); return }
   if (!validHttpUrl(f.cover_url)) { ed.error = t('rc.coverInvalid'); return }
   if (f.price !== '' && !validPrice(f.price, 9999999)) { ed.error = t('be.priceInvalid'); return } // empty = no price
   const q = Number(f.quantity)
   if (f.quantity === '' ? props.item.quantity != null : !Number.isInteger(q) || q < 0 || q > 99999) { ed.error = t('be.qtyInvalid'); return }
   const body = {}
-  for (const k of CARD_FIELDS.value) if (str(f[k]).trim() !== str(props.item[k]).trim()) body[k] = str(f[k]).trim()
+  for (const k of CARD_FIELDS.value) if (str(f[k]).trim() !== str(fieldValue(k)).trim()) body[k] = str(f[k]).trim()
+  if (cardSummary.value !== str(props.item.subtitle)) body.subtitle = cardSummary.value
   if (!Object.keys(body).length) { ed.on = false; return }
   ed.busy = true
   ed.error = ''
@@ -121,46 +128,45 @@ const coverSrc = computed(() => (ed.on ? ed.f.cover_url?.trim() || null : props.
 
       <form v-if="ed.on" class="entry-form mt-4 grid gap-3" novalidate @submit.prevent="saveEdit">
         <template v-if="kind === 'cards'">
+        <!-- the same fields, in the same order, as the receive form for this type -->
         <section class="entry-section" aria-labelledby="edit-card">
-          <h3 id="edit-card" class="entry-heading"><Icon name="cards" :size="17" />{{ t('rc.sectionBasics') }}</h3>
-          <label class="block text-sm font-medium">{{ t('cd.name') }}<input v-model="ed.f.title" data-autofocus maxlength="150" :class="INPUT"></label>
-          <label class="block text-sm font-medium">{{ t('cd.subtitle') }}<input v-model="ed.f.subtitle" maxlength="300" :class="INPUT"></label>
-          <div class="entry-grid entry-grid-three">
-            <label class="entry-muted block text-xs font-medium"><span lang="ja">{{ t('cd.nameJp') }}</span><input v-model="ed.f.name_jp" lang="ja" maxlength="150" :class="INPUT"></label>
-            <label class="entry-muted block text-xs font-medium"><span>{{ t('cd.nameEn') }}</span><input v-model="ed.f.name_en" lang="en" maxlength="150" :class="INPUT"></label>
-            <label class="entry-muted block text-xs font-medium"><span>{{ t('cd.nameTh') }}</span><input v-model="ed.f.name_th" lang="th" maxlength="150" :class="INPUT"></label>
-          </div>
-        </section>
-
-        <section class="entry-section" aria-labelledby="edit-card-details">
-          <h3 id="edit-card-details" class="entry-heading"><Icon name="clipboard" :size="17" />{{ t('rc.sectionDetails') }}</h3>
-          <div class="entry-grid">
-            <template v-if="!item.card_set_id"><!-- a card in a card set takes its code and name from the set -->
-              <label class="block text-sm font-medium">{{ t('cd.setCode') }}<input v-model="ed.f.set_code" maxlength="40" :class="INPUT"></label>
-              <label class="block text-sm font-medium">{{ t('cd.setName') }}<input v-model="ed.f.set_name" maxlength="80" :class="INPUT"></label>
-            </template>
-            <template v-if="isSingle">
-              <label class="block text-sm font-medium">{{ t('cp.number') }}<input v-model="ed.f.card_number" maxlength="40" :class="INPUT"></label>
-              <label class="block text-sm font-medium">{{ t('cp.rarity') }}<input v-model="ed.f.rarity" maxlength="48" :class="INPUT"></label>
-            </template>
-            <label class="block text-sm font-medium">{{ t('cp.language') }}<input v-model="ed.f.language" maxlength="48" :class="INPUT"></label>
-            <template v-if="isSingle">
-              <label class="block text-sm font-medium">HP<input v-model="ed.f.hp" type="number" min="1" max="99999" inputmode="numeric" :class="INPUT"></label>
-              <label class="block text-sm font-medium">{{ t('cd.illustrator') }}<input v-model="ed.f.illustrator" maxlength="80" :class="INPUT"></label>
-              <label class="block text-sm font-medium">{{ t('cd.finish') }}
-                <select v-model="ed.f.finish" :class="INPUT"><option value="">–</option><option value="normal">Normal</option><option value="foil">Foil</option></select>
-              </label>
-              <label class="block text-sm font-medium">{{ t('cd.condition') }}
-                <select v-model="ed.f.card_condition" :class="INPUT"><option value="">–</option><option v-for="c in ['NM', 'LP', 'MP', 'HP']" :key="c" :value="c">{{ c }}</option></select>
-              </label>
-            </template>
-            <template v-else>
-              <label class="block text-sm font-medium">EAN-13<input v-model="ed.f.ean13" inputmode="numeric" maxlength="13" :class="INPUT"></label>
-              <label class="block text-sm font-medium">{{ t('cd.productCode') }}<input v-model="ed.f.product_code" maxlength="40" :class="INPUT"></label>
-              <label class="block text-sm font-medium">{{ t(item.product_type === 'box' ? 'cd.packsPerBox' : 'cd.cardsPerPack') }}<input v-model="ed.f.units_per" type="number" min="1" max="10000" inputmode="numeric" :class="INPUT"></label>
-            </template>
-          </div>
-          <label class="block text-sm font-medium">{{ t('rc.fCover') }}<input v-model="ed.f.cover_url" type="url" inputmode="url" maxlength="500" placeholder="https://example.com/card.jpg" :class="INPUT"></label>
+          <h3 id="edit-card" class="entry-heading"><Icon :name="isSingle ? 'cards' : 'box'" :size="17" />{{ t(isSingle ? 'cd.startSingle' : item.product_type === 'box' ? 'cd.kindBox' : 'cd.kindPack') }}</h3>
+          <!-- box / pack: product name, product code, EAN-13, set code, packs per box or cards per pack, language -->
+          <template v-if="!isSingle">
+            <div class="entry-grid">
+              <label class="block text-sm font-medium">{{ t('cd.productName') }} <span class="text-danger">*</span><input v-model="ed.f.title" data-autofocus maxlength="150" placeholder="Aura Seeker" :class="INPUT"></label>
+              <label class="block text-sm font-medium">{{ t('cd.productCode') }}<input v-model="ed.f.product_code" maxlength="40" placeholder="MEGA M7" :class="INPUT"></label>
+            </div>
+            <div class="entry-grid">
+              <label class="block text-sm font-medium">EAN-13 <span class="text-danger">*</span><input v-model="ed.f.ean13" inputmode="numeric" maxlength="13" autocomplete="off" :class="INPUT"></label>
+              <label v-if="!item.card_set_id" class="block text-sm font-medium">{{ t('cd.setCode') }}<input v-model="ed.f.set_code" maxlength="40" placeholder="M7" :class="INPUT"></label>
+            </div>
+            <div class="entry-grid">
+              <label class="block text-sm font-medium">{{ t(item.product_type === 'box' ? 'cd.packsPerBox' : 'cd.cardsPerPack') }}<input v-model="ed.f.units_per" type="number" min="1" max="10000" inputmode="numeric" :placeholder="item.product_type === 'box' ? '30' : '5'" :class="INPUT"></label>
+              <label class="block text-sm font-medium">{{ t('cp.language') }}<input v-model="ed.f.language" maxlength="48" placeholder="Japanese" :class="INPUT"></label>
+            </div>
+          </template>
+          <!-- single: name, game, set name, set code, number, rarity, language, HP, illustrator -->
+          <template v-else>
+            <div class="entry-grid">
+              <label class="block text-sm font-medium">{{ t('cd.name') }} <span class="text-danger">*</span><input v-model="ed.f.title" data-autofocus maxlength="150" :class="INPUT"></label>
+              <label class="block text-sm font-medium">{{ t('cp.game') }}<input v-model="ed.f.category" maxlength="64" placeholder="Pokémon TCG" :class="INPUT"></label>
+            </div>
+            <div v-if="!item.card_set_id" class="entry-grid"><!-- a card in a card set takes its set from the set -->
+              <label class="block text-sm font-medium">{{ t('cd.setName') }}<input v-model="ed.f.set_name" maxlength="80" placeholder="Violet ex" :class="INPUT"></label>
+              <label class="block text-sm font-medium">{{ t('cd.setCode') }}<input v-model="ed.f.set_code" maxlength="40" placeholder="SV1V" :class="INPUT"></label>
+            </div>
+            <div class="entry-grid entry-grid-three">
+              <label class="block text-sm font-medium">{{ t('cp.number') }}<input v-model="ed.f.card_number" maxlength="40" placeholder="028/078" :class="INPUT"></label>
+              <label class="block text-sm font-medium">{{ t('cp.rarity') }}<input v-model="ed.f.rarity" maxlength="48" placeholder="RR" :class="INPUT"></label>
+              <label class="block text-sm font-medium">{{ t('cp.language') }}<input v-model="ed.f.language" maxlength="48" placeholder="Japanese" :class="INPUT"></label>
+            </div>
+            <div class="entry-grid">
+              <label class="block text-sm font-medium">HP<input v-model="ed.f.hp" type="number" min="1" max="99999" inputmode="numeric" placeholder="330" :class="INPUT"></label>
+              <label class="block text-sm font-medium">{{ t('cd.illustrator') }}<input v-model="ed.f.illustrator" maxlength="80" placeholder="hncl" :class="INPUT"></label>
+            </div>
+          </template>
+          <label class="block text-sm font-medium">{{ t('rc.fCover') }}<input v-model="ed.f.cover_url" type="url" inputmode="url" maxlength="500" placeholder="https://example.com/cover.jpg" :class="INPUT"></label>
         </section>
 
         <section class="entry-section entry-stock" aria-labelledby="edit-card-stock">

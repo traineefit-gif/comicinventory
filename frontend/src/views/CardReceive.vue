@@ -20,6 +20,7 @@ import ReceiveStart from '@/components/ReceiveStart.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { prepareCardPhoto } from '@/utils/cardPhoto.js'
 import { recognizedGame } from '@/utils/cardMarket.js'
+import { describeCard } from '@/utils/cardDescribe.js'
 
 const INP = 'h-10 w-full rounded-xl border border-line bg-surface px-3 text-sm font-medium focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30'
 const SMALL = 'h-10 rounded-lg border border-line bg-surface px-2 text-sm font-semibold focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30'
@@ -186,14 +187,6 @@ function resetDraft(kind = 'single') {
 const titleKey = value => value.trim().toLowerCase()
 const collectionIdentity = entry => [entry.product_type, entry.ean13, entry.product_code, entry.category, entry.set_name, entry.set_code, entry.card_number, entry.rarity, entry.language]
   .map(value => titleKey(String(value ?? ''))).join('|')
-// the line under a product's name: card number · set · rarity · language, or set · packs per box · language · EAN
-function describe(kind, c) {
-  if (kind === 'single') {
-    return [c.card_number, c.set_code || c.set_name, c.rarity, c.language].filter(Boolean).join(' · ')
-  }
-  const units = c.units_per ? t(kind === 'box' ? 'cd.unitsPerBox' : 'cd.unitsPerPack', { n: c.units_per }) : ''
-  return [t(kind === 'box' ? 'cd.kindBox' : 'cd.kindPack'), c.product_code || c.set_code, units, c.language, c.ean13 && 'EAN ' + c.ean13].filter(Boolean).join(' · ')
-}
 function cardQuery() {
   const collection = form.collection
   const category = card.value?.categories?.[0] ?? collection.category
@@ -349,7 +342,7 @@ function addToCart() {
     const collection = { ...form.collection, ...sealed, product_type: form.kind, ean13: single ? '' : form.collection.ean13.trim(),
       product_code: single ? '' : form.collection.product_code.trim(),
       units_per: single ? '' : form.collection.units_per, hp: single ? String(form.collection.hp ?? '').trim() : '', illustrator: single ? form.collection.illustrator.trim() : '' }
-    const subtitle = describe(form.kind, collection).slice(0, 150)
+    const subtitle = describeCard(form.kind, collection)
     const dup = cart.value.find(i => i.isNew && titleKey(i.title) === titleKey(title) &&
       titleKey(i.subtitle) === titleKey(subtitle) && collectionIdentity(i.nc.collection) === collectionIdentity(collection))
     if (dup) Object.assign(dup, { ...base, qty: Math.min(MAX_QTY, dup.qty + qty) })
@@ -512,6 +505,7 @@ onBeforeUnmount(() => { ctrl?.abort(); cancelAnalysis() })
               <button type="button" class="btn" @click="form.collection.photo = null">{{ t('cd.removePhoto') }}</button>
             </div>
           </template>
+          <label class="block text-sm font-medium">{{ t('rc.fCover') }}<input v-model="form.cover_url" type="url" inputmode="url" maxlength="500" placeholder="https://example.com/cover.jpg" :class="[INP, 'mt-1.5']"></label>
         </template>
 
         <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
