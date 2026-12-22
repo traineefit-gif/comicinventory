@@ -8,6 +8,7 @@ import { theme, toggleTheme } from '@/stores/theme.js'
 import Icon from '@/components/Icon.vue'
 import NavMenu from '@/layouts/NavMenu.vue'
 import LangMenu from '@/components/LangMenu.vue'
+import IdleScreen from '@/components/IdleScreen.vue'
 
 const route = useRoute()
 const name = computed(() => user.value?.name || '')
@@ -53,5 +54,6 @@ watch(() => route.path, () => { drawer.value = false })
         <slot />
       </main>
     </div>
+    <IdleScreen :name="name" />
   </div>
 </template>

@@ -3,6 +3,7 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { t } from '@/i18n'
 import Icon from '@/components/Icon.vue'
 import Modal from '@/components/Modal.vue'
+import { holdAwake } from '@/stores/idle.js'
 
 // Camera barcode scanner (phones / laptops). Needs HTTPS or localhost, and the user's permission.
 // Uses the browser's BarcodeDetector when it exists (Chrome, Edge, Android); otherwise loads ZXing from the local bundle.
@@ -156,6 +157,7 @@ function capturePhoto() {
   }, 'image/jpeg', 0.9)
 }
 
+const releaseAwake = holdAwake() // scanning needs no taps, so the screen saver waits while the camera is open
 onMounted(async () => {
   if (!navigator.mediaDevices?.getUserMedia || !window.isSecureContext) return fail('cam.insecure')
   try {
@@ -197,7 +199,7 @@ onMounted(async () => {
   }
   tick()
 })
-onBeforeUnmount(() => { stop(); clearTimeout(flashTimer) })
+onBeforeUnmount(() => { stop(); clearTimeout(flashTimer); releaseAwake() })
 </script>
 
 <template>
