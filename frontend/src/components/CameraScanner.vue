@@ -12,7 +12,8 @@ const modes = {
   barcode: { formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39'], title: 'cam.title', aim: 'cam.aim' },
   photo: { formats: [], title: 'cp.cameraTitle', aim: 'cp.cameraAim' },
 }
-const props = defineProps({ mode: { type: String, default: 'barcode' } })
+// continuous: the camera stays open and emits every new code; the parent shows the results in the default slot
+const props = defineProps({ mode: { type: String, default: 'barcode' }, continuous: Boolean })
 const { formats, title, aim } = modes[props.mode]
 const emit = defineEmits(['detect', 'photo', 'close'])
 const video = ref(null)
@@ -40,10 +41,29 @@ function readCode(value, format) {
   return code
 }
 
+// In continuous mode a code still in front of the camera counts once: it counts again only after it has been out of view
+// for a moment (the next copy of the same book, or the same one shown again).
+const GONE_MS = 1000
+let lastCode = '', lastSeen = 0
+const flash = ref(false)
+let flashTimer = null
 function finish(code) {
   if (closed) return
-  stop()
+  if (!props.continuous) {
+    stop()
+    navigator.vibrate?.(80)
+    emit('detect', code)
+    return
+  }
+  const now = Date.now()
+  const again = code === lastCode && now - lastSeen < GONE_MS
+  lastCode = code
+  lastSeen = now
+  if (again) return
   navigator.vibrate?.(80)
+  flash.value = true
+  clearTimeout(flashTimer)
+  flashTimer = setTimeout(() => { flash.value = false }, 350)
   emit('detect', code)
 }
 
@@ -168,13 +188,16 @@ onMounted(async () => {
     try {
       const code = !imageBusy.value && video.value?.readyState >= 2 ? await detect(video.value) : undefined
       if (closed) return
-      if (code && !imageBusy.value) { finish(code); return }
+      if (code && !imageBusy.value) {
+        finish(code)
+        if (!props.continuous) return
+      }
     } catch { /* try next frame */ }
     if (!closed) timer = setTimeout(tick, 200)
   }
   tick()
 })
-onBeforeUnmount(stop)
+onBeforeUnmount(() => { stop(); clearTimeout(flashTimer) })
 </script>
 
 <template>
@@ -187,8 +210,8 @@ onBeforeUnmount(stop)
     <div class="relative overflow-hidden bg-black">
       <video ref="video" playsinline muted class="aspect-[4/3] w-full object-cover"></video>
       <div class="pointer-events-none absolute inset-0 flex items-center justify-center" aria-hidden="true">
-        <div class="rounded-2xl border-2 border-primary shadow-[0_0_0_9999px_rgba(0,0,0,.45)]"
-          :class="mode === 'photo' ? 'aspect-[5/7] h-[82%]' : mode === 'shelf' ? 'aspect-square w-[56%]' : 'h-[42%] w-4/5'"></div>
+        <div class="rounded-2xl border-2 shadow-[0_0_0_9999px_rgba(0,0,0,.45)] transition-colors duration-150"
+          :class="[flash ? 'border-success bg-success/25' : 'border-primary', mode === 'photo' ? 'aspect-[5/7] h-[82%]' : mode === 'shelf' ? 'aspect-square w-[56%]' : 'h-[42%] w-4/5']"></div>
       </div>
     </div>
     <div class="space-y-2 px-5 py-4">
@@ -203,6 +226,7 @@ onBeforeUnmount(stop)
         <input ref="imageInput" type="file" accept="image/*" class="hidden" @change="attachImage">
       </div>
       <p v-if="imageError" role="alert" class="text-sm font-medium text-danger">{{ t(imageError) }}</p>
+      <slot />
     </div>
   </Modal>
 </template>

@@ -105,8 +105,72 @@ function onScan(raw) {
   pendingScan.value = { isbn, quantity }
 }
 useBookScanner(onScan)
+
+// ISBN typed by hand, for a book whose barcode cannot be read: counts like one scan
+const typed = ref('')
+const typedError = ref('')
+function submitTyped(add) {
+  const isbn = normIsbn(typed.value)
+  if (!ISBN_RE.test(isbn)) { typedError.value = t('rc.invalid'); return }
+  typedError.value = ''
+  typed.value = ''
+  add(isbn)
+}
+
+// ---------- continuous camera count ----------
+// The camera stays open. Each scan adds one copy to a tally per ISBN (newest first); "save all" records each tally
+// as that book's counted total, the same as typing the number in its row and pressing save.
 const cameraOpen = ref(false)
-function onCamera(code) { cameraOpen.value = false; onScan(code) }
+const tally = ref([]) // { isbn, count, state: 'loading' | 'ok' | 'missing' | 'error', book, busy, error }
+const pending = computed(() => tally.value.filter((e) => e.state === 'ok'))
+async function resolve(entry) {
+  entry.state = 'loading'
+  try {
+    entry.book = (await api.bookShelves(entry.isbn)).book
+    entry.state = 'ok'
+  } catch (e) { entry.state = e.status === 404 ? 'missing' : 'error' }
+}
+function tallyAdd(raw) {
+  const isbn = normIsbn(raw)
+  if (!ISBN_RE.test(isbn)) return
+  const found = tally.value.find((e) => e.isbn === isbn)
+  if (found) {
+    found.count = Math.min(MAX_COUNT, found.count + 1)
+    tally.value = [found, ...tally.value.filter((e) => e !== found)]
+    if (found.state === 'error') resolve(found)
+    return
+  }
+  const entry = reactive({ isbn, count: 1, state: 'loading', book: null, busy: false, error: '' })
+  tally.value = [entry, ...tally.value]
+  resolve(entry)
+}
+const tallyStep = (entry, d) => { entry.count = Math.max(0, Math.min(MAX_COUNT, entry.count + d)); entry.error = '' }
+const tallyDrop = (entry) => { tally.value = tally.value.filter((e) => e !== entry) }
+const savingAll = ref(false)
+async function saveTally() {
+  if (savingAll.value) return
+  savingAll.value = true
+  for (const entry of pending.value) {
+    if (entry.busy) continue
+    entry.busy = true
+    entry.error = ''
+    const b = entry.book
+    try {
+      // a book first counted meanwhile by someone else is not overwritten by this tally
+      const res = await api.countBook(b.id, entry.count, { onlyIfUncounted: b.quantity == null })
+      const c = counts.value
+      if (c && b.status !== res.book.status) { c[b.status] = Math.max(0, (c[b.status] ?? 0) - 1); c[res.book.status] = (c[res.book.status] ?? 0) + 1 }
+      const shown = list.items.value.find((x) => x.id === b.id)
+      if (shown) { Object.assign(shown, { quantity: res.book.quantity, status: res.book.status }); row(shown).saved = { before: res.before, after: res.after } }
+      session.value = [{ id: b.id, name: name(b), before: res.before, after: res.after }, ...session.value.filter((s) => s.id !== b.id)]
+      tallyDrop(entry)
+    } catch (e) {
+      if (e.status === 409) resolve(entry) // reload the book's new total, so the next save is a recount
+      entry.error = e.status === 409 ? t('ct.countChanged') : !e.status || [502, 503, 504].includes(e.status) ? t('ct.confirmUnavailable') : t('form.saveError')
+    } finally { entry.busy = false }
+  }
+  savingAll.value = false
+}
 watch([list.items, list.state, pendingScan], async ([items, status, scan]) => {
   if (!scan || status !== 'ok' || search.value !== scan.isbn) return
   const book = items.find(item => item.isbn === scan.isbn)
@@ -156,11 +220,55 @@ const INP = 'h-10 w-16 rounded-xl border border-line bg-surface px-1 text-center
     </div>
   </section>
 
-  <div class="flex flex-wrap items-center gap-3">
-    <button type="button" class="btn btn-primary gap-2 !px-4" @click="cameraOpen = true"><Icon name="barcode" :size="18" />{{ t('cam.btn') }}</button>
-    <p class="flex min-w-0 flex-1 items-center gap-2 text-sm text-ink/70"><Icon name="scan" :size="18" class="shrink-0 text-primary" />{{ t('ct.scanHowTo') }}</p>
+  <div class="flex flex-wrap items-start gap-3">
+    <button type="button" class="btn btn-primary gap-2 !px-4" @click="cameraOpen = true">
+      <Icon name="barcode" :size="18" />{{ t('cam.btn') }}
+      <span v-if="pending.length" class="rounded-full bg-white/25 px-2 text-xs">{{ t('ct.tallyWaiting', { n: pending.length }) }}</span>
+    </button>
+    <form class="flex min-w-0 flex-col gap-1" @submit.prevent="submitTyped(onScan)">
+      <div class="flex gap-2">
+        <input v-model="typed" inputmode="numeric" maxlength="20" :placeholder="t('ct.typeIsbn')" :aria-label="t('ct.typeIsbn')" :aria-invalid="!!typedError"
+          class="h-10 w-56 min-w-0 rounded-xl border border-line bg-surface px-3 text-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30">
+        <button type="submit" class="btn gap-1.5 !px-3"><Icon name="plus" :size="16" />{{ t('ct.addIsbn') }}</button>
+      </div>
+      <p v-if="typedError && !cameraOpen" role="alert" class="text-xs text-danger">{{ typedError }}</p>
+    </form>
+    <p class="flex min-w-0 flex-1 basis-64 items-center gap-2 self-center text-sm text-ink/70"><Icon name="scan" :size="18" class="shrink-0 text-primary" />{{ t('ct.scanHowTo') }}</p>
   </div>
-  <CameraScanner v-if="cameraOpen" mode="book" @detect="onCamera" @close="cameraOpen = false" />
+
+  <CameraScanner v-if="cameraOpen" mode="book" continuous @detect="tallyAdd" @close="cameraOpen = false">
+    <div class="space-y-2 border-t border-line pt-3">
+      <form class="flex gap-2" @submit.prevent="submitTyped(tallyAdd)">
+        <input v-model="typed" inputmode="numeric" maxlength="20" :placeholder="t('ct.typeIsbn')" :aria-label="t('ct.typeIsbn')"
+          class="h-9 min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 text-sm focus:border-primary focus:outline-none">
+        <button type="submit" class="btn !min-h-9 gap-1 !px-3 text-sm"><Icon name="plus" :size="15" />{{ t('ct.addIsbn') }}</button>
+      </form>
+      <p v-if="typedError" role="alert" class="text-xs text-danger">{{ typedError }}</p>
+      <p v-if="!tally.length" class="py-2 text-center text-sm text-ink/60">{{ t('ct.tallyEmpty') }}</p>
+      <ul v-else class="max-h-56 space-y-1.5 overflow-y-auto pr-1" aria-live="polite">
+        <li v-for="e in tally" :key="e.isbn" class="flex items-center gap-2 rounded-lg border border-line px-2.5 py-1.5 text-sm">
+          <div class="min-w-0 flex-1">
+            <p class="truncate font-semibold">
+              <template v-if="e.state === 'ok'">{{ name(e.book) }}</template>
+              <template v-else-if="e.state === 'loading'">{{ t('state.loading') }}</template>
+              <span v-else class="text-warning">{{ t(e.state === 'missing' ? 'ct.tallyMissing' : 'state.errorBody') }}</span>
+            </p>
+            <p class="text-xs text-ink/60">ISBN {{ e.isbn }}<template v-if="e.state === 'ok'"> · {{ t('ct.inSystem') }} {{ e.book.quantity ?? t('status.notCounted') }}</template></p>
+            <p v-if="e.error" class="text-xs text-danger">{{ e.error }}</p>
+          </div>
+          <template v-if="e.state === 'ok'">
+            <button type="button" class="grid size-7 place-items-center rounded-md border border-line" :aria-label="'−1 ' + e.isbn" :disabled="e.busy" @click="tallyStep(e, -1)"><Icon name="minus" :size="14" /></button>
+            <span class="w-8 text-center text-base font-bold tabular-nums">{{ e.count }}</span>
+            <button type="button" class="grid size-7 place-items-center rounded-md border border-line" :aria-label="'+1 ' + e.isbn" :disabled="e.busy" @click="tallyStep(e, 1)"><Icon name="plus" :size="14" /></button>
+          </template>
+          <button type="button" class="grid size-7 place-items-center rounded-md text-ink/50 hover:text-danger" :aria-label="t('action.delete') + ' ' + e.isbn" :disabled="e.busy" @click="tallyDrop(e)"><Icon name="x" :size="14" /></button>
+        </li>
+      </ul>
+      <button v-if="pending.length" type="button" class="btn btn-primary w-full gap-2" :disabled="savingAll" @click="saveTally">
+        <Icon name="check" :size="16" />{{ t('ct.tallySave', { n: pending.length }) }}
+      </button>
+    </div>
+  </CameraScanner>
 
   <div class="grid items-start gap-5 lg:grid-cols-3">
     <div class="space-y-4 lg:col-span-2">
