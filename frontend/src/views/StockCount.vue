@@ -247,6 +247,8 @@ const INP = 'h-10 w-16 rounded-xl border border-line bg-surface px-1 text-center
       <p v-if="!tally.length" class="py-2 text-center text-sm text-ink/60">{{ t('ct.tallyEmpty') }}</p>
       <ul v-else class="space-y-1.5 sm:max-h-56 sm:overflow-y-auto sm:pr-1" aria-live="polite">
         <li v-for="e in tally" :key="e.isbn" class="flex items-center gap-2 rounded-lg border border-line px-2.5 py-1.5 text-sm max-sm:py-2">
+          <Cover v-if="e.state === 'ok'" :src="e.book.cover_url" :title="name(e.book)" :volume="e.book.volume" class="h-14 w-10 shrink-0 rounded-md max-sm:h-16 max-sm:w-12" />
+          <div v-else class="h-14 w-10 shrink-0 rounded-md bg-secondary/60 max-sm:h-16 max-sm:w-12" :class="{ 'skeleton': e.state === 'loading' }" aria-hidden="true"></div>
           <div class="min-w-0 flex-1">
             <p class="truncate font-semibold">
               <template v-if="e.state === 'ok'">{{ name(e.book) }}</template>
