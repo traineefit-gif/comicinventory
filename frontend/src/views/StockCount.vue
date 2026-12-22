@@ -6,6 +6,7 @@ import { localized } from '@/utils/lang.js'
 import { num } from '@/utils/format.js'
 import { useBookScanner, ISBN_RE, normIsbn } from '@/composables/useBookScanner.js'
 import { useListPage } from '@/composables/useListPage.js'
+import CameraScanner from '@/components/CameraScanner.vue'
 import Cover from '@/components/Cover.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import ErrorState from '@/components/ErrorState.vue'
@@ -95,13 +96,17 @@ function focusNext(b) {
 }
 
 const pendingScan = ref(null)
-useBookScanner((raw) => {
+// one scan = one copy, from a USB scanner or the camera button
+function onScan(raw) {
   const isbn = normIsbn(raw)
   if (!ISBN_RE.test(isbn)) return
   search.value = isbn
   const quantity = pendingScan.value?.isbn === isbn ? pendingScan.value.quantity + 1 : 1
   pendingScan.value = { isbn, quantity }
-})
+}
+useBookScanner(onScan)
+const cameraOpen = ref(false)
+function onCamera(code) { cameraOpen.value = false; onScan(code) }
 watch([list.items, list.state, pendingScan], async ([items, status, scan]) => {
   if (!scan || status !== 'ok' || search.value !== scan.isbn) return
   const book = items.find(item => item.isbn === scan.isbn)
@@ -151,7 +156,11 @@ const INP = 'h-10 w-16 rounded-xl border border-line bg-surface px-1 text-center
     </div>
   </section>
 
-  <p class="flex items-center gap-2 text-sm text-ink/70"><Icon name="scan" :size="18" class="text-primary" />{{ t('ct.scanHowTo') }}</p>
+  <div class="flex flex-wrap items-center gap-3">
+    <button type="button" class="btn btn-primary gap-2 !px-4" @click="cameraOpen = true"><Icon name="barcode" :size="18" />{{ t('cam.btn') }}</button>
+    <p class="flex min-w-0 flex-1 items-center gap-2 text-sm text-ink/70"><Icon name="scan" :size="18" class="shrink-0 text-primary" />{{ t('ct.scanHowTo') }}</p>
+  </div>
+  <CameraScanner v-if="cameraOpen" mode="book" @detect="onCamera" @close="cameraOpen = false" />
 
   <div class="grid items-start gap-5 lg:grid-cols-3">
     <div class="space-y-4 lg:col-span-2">
