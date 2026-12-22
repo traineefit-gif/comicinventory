@@ -7,7 +7,7 @@ import Icon from '@/components/Icon.vue'
 
 // Sidebar list: full (desktop, drawer) or collapsed to icons (tablet rail).
 // A group (books / cards) is open only while the current page is inside it.
-defineProps({ collapsed: Boolean, operator: String, jobTitle: String, loggingOut: Boolean, logoutError: Boolean })
+const props = defineProps({ collapsed: Boolean, operator: String, jobTitle: String, role: String, loggingOut: Boolean, logoutError: Boolean })
 defineEmits(['logout'])
 const route = useRoute()
 const p = computed(() => route.path)
@@ -22,7 +22,7 @@ const items = [
   { to: '/book-series', key: 'nav.bookSeries', icon: 'layers' },
   { to: '/cards', key: 'nav.cards', icon: 'cards', section: 'nav.cardCatalog', children: stockActions('/cards') },
   { to: '/card-sets', key: 'nav.cardSets', icon: 'layers' },
-  { to: '/locations', key: 'nav.locations', icon: 'shelf' },
+  { to: '/locations', key: 'nav.locations', icon: 'shelf', section: 'nav.inventory' },
   { to: '/shelving', key: 'mv.shelve', icon: 'shelf' },
   { to: '/stock-count', key: 'nav.count', icon: 'clipboard' },
   { to: '/movements', key: 'nav.movements', icon: 'history' },
@@ -30,27 +30,30 @@ const items = [
   { to: '/shopee', key: 'nav.shopee', icon: 'box' },
 ]
 const openGroup = computed(() => items.find((i) => i.children && (p.value === i.to || p.value.startsWith(i.to + '/')))?.to ?? null)
-const rowTone = (it) => (p.value === it.to || openGroup.value === it.to ? 'bg-secondary text-primary' : it.children?.some((c) => c.to === p.value) ? 'text-primary' : 'text-ink/80 hover:bg-secondary/60')
-const kidTone = (c) => (p.value === c.to ? 'text-primary' : 'text-ink/80 hover:bg-secondary/60')
+// active page: solid pill with a light bar on its left; a group whose sub-page is open: tinted
+const rowState = (it) => (p.value === it.to ? 'active' : openGroup.value === it.to ? 'group' : '')
+const kidTone = (c) => (p.value === c.to ? 'bg-primary/15 text-primary' : 'text-ink/75 hover:bg-white/5 hover:text-ink')
+const roleLabel = computed(() => props.jobTitle || (props.role ? t(props.role === 'admin' ? 'nav.admin' : 'nav.operator') : ''))
 </script>
 
 <template>
-  <nav aria-label="Main" class="flex h-full flex-col gap-2.5 p-2.5">
-    <div class="shrink-0 border-b border-line pb-3 pt-1" :class="collapsed ? 'flex justify-center' : 'px-2'" v-html="logo(collapsed)"></div>
-    <ul class="navigation-items flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto" :class="collapsed ? '' : 'pr-1'">
+  <nav aria-label="Main" class="sidebar relative flex h-full flex-col gap-3 overflow-hidden p-3">
+    <div class="relative shrink-0 pb-1 pt-1.5" :class="collapsed ? 'flex justify-center' : 'px-2'" v-html="logo(collapsed)"></div>
+    <ul class="navigation-items relative flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto" :class="collapsed ? '' : 'pl-2 pr-1'">
       <li v-for="it in items" :key="it.to">
-        <p v-if="it.section && !collapsed" class="px-2.5 pb-1 pt-2.5 text-xs font-semibold text-ink/60">{{ t(it.section) }}</p>
-        <RouterLink :to="it.to" :title="t(it.key)" :aria-current="p === it.to ? 'page' : undefined"
-          class="flex min-h-10 items-center gap-2.5 rounded-lg px-2.5 text-sm font-medium transition-colors duration-300" :class="[collapsed ? 'justify-center' : '', rowTone(it)]">
-          <Icon :name="it.icon" :size="17" /><span :class="collapsed ? 'sr-only' : ''">{{ t(it.key) }}</span>
+        <p v-if="it.section && !collapsed" class="px-3 pb-1.5 pt-3 text-[13px] font-semibold tracking-wide text-ink/55">{{ t(it.section) }}</p>
+        <p v-else-if="it.section" class="mx-auto my-2 h-px w-8 bg-line" aria-hidden="true"></p>
+        <RouterLink :to="it.to" :title="t(it.key)" :aria-current="p === it.to ? 'page' : undefined" :data-state="rowState(it)" :data-rail="collapsed || undefined"
+          class="nav-row flex min-h-11 items-center gap-3 rounded-xl px-3 text-[15px] font-medium" :class="collapsed ? 'justify-center !px-0' : ''">
+          <Icon :name="it.icon" :size="20" /><span :class="collapsed ? 'sr-only' : 'truncate'">{{ t(it.key) }}</span>
         </RouterLink>
         <div v-if="it.children && !collapsed" class="nav-kids" :data-open="openGroup === it.to">
           <div>
-            <ul class="mt-1 flex flex-col rounded-xl border border-line bg-bg/40 px-2 py-1">
-              <li v-for="(c, i) in it.children" :key="c.key" :class="i ? 'border-t border-line' : ''">
-                <RouterLink :to="c.to" :aria-current="p === c.to ? 'page' : undefined" class="flex min-h-9 items-center gap-2 rounded-md px-2 text-sm font-medium transition-colors duration-300" :class="kidTone(c)">
-                  <span class="flex w-4 justify-center text-primary" aria-hidden="true"><Icon v-if="c.sign === '+'" name="plus" :size="16" :sw="2.5" /><Icon v-else-if="c.sign === '−'" name="minus" :size="16" :sw="2.5" /></span>
-                  <Icon :name="c.icon" :size="16" /><span>{{ t(c.key) }}</span>
+            <ul class="ml-5 mt-1 flex flex-col gap-0.5 border-l border-line pl-2.5">
+              <li v-for="c in it.children" :key="c.key">
+                <RouterLink :to="c.to" :aria-current="p === c.to ? 'page' : undefined" class="flex min-h-9 items-center gap-2 rounded-lg px-2 text-sm font-medium transition-colors duration-300" :class="kidTone(c)">
+                  <span class="flex w-4 justify-center text-primary" aria-hidden="true"><Icon v-if="c.sign === '+'" name="plus" :size="15" :sw="2.5" /><Icon v-else-if="c.sign === '−'" name="minus" :size="15" :sw="2.5" /></span>
+                  <Icon :name="c.icon" :size="16" /><span class="truncate">{{ t(c.key) }}</span>
                 </RouterLink>
               </li>
             </ul>
@@ -58,17 +61,21 @@ const kidTone = (c) => (p.value === c.to ? 'text-primary' : 'text-ink/80 hover:b
         </div>
       </li>
     </ul>
-    <div class="shrink-0 space-y-2 border-t border-line pt-3">
-      <div v-if="operator || (jobTitle && !collapsed)" class="flex items-center gap-2.5"
-        :class="collapsed ? 'justify-center' : 'px-2'" :title="collapsed ? [operator, jobTitle].filter(Boolean).join(' · ') : undefined">
-        <span v-if="operator" class="grid size-8 shrink-0 place-items-center rounded-full bg-secondary text-sm font-bold text-primary" aria-hidden="true">{{ operator[0] }}</span>
+
+    <!-- user card: avatar with an online dot, name and role, logout inside -->
+    <div class="user-card relative shrink-0 rounded-2xl border border-line p-2.5" :class="collapsed ? 'flex flex-col items-center gap-2 !p-1.5' : 'space-y-2.5'">
+      <div v-if="operator" class="flex items-center gap-3" :class="collapsed ? 'justify-center' : 'px-0.5'" :title="collapsed ? [operator, roleLabel].filter(Boolean).join(' · ') : undefined">
+        <span class="relative shrink-0" aria-hidden="true">
+          <span class="grid size-10 place-items-center rounded-full bg-gradient-to-br from-primary to-violet-500 text-base font-bold text-white ring-2 ring-white/15">{{ operator[0] }}</span>
+          <span class="absolute bottom-0 right-0 size-3 rounded-full bg-success ring-2 ring-[var(--color-surface)]"></span>
+        </span>
         <div v-if="!collapsed" class="min-w-0">
-          <p v-if="operator" class="truncate text-sm font-semibold" :title="operator">{{ operator }}</p>
-          <p v-if="jobTitle" class="break-words text-xs text-ink/65">{{ jobTitle }}</p>
+          <p class="truncate text-[15px] font-semibold leading-tight" :title="operator">{{ operator }}</p>
+          <p v-if="roleLabel" class="mt-0.5 truncate text-xs text-ink/60" :title="roleLabel">{{ roleLabel }}</p>
         </div>
       </div>
-      <button type="button" class="btn w-full justify-start gap-2 !px-2 text-sm text-danger"
-        :class="collapsed ? '!justify-center' : ''" :aria-label="t('auth.logout')" :title="t('auth.logout')"
+      <button type="button" class="logout-btn flex min-h-10 w-full items-center justify-center gap-2 rounded-xl border border-line text-sm font-semibold"
+        :class="collapsed ? '!min-h-9 !w-9' : ''" :aria-label="t('auth.logout')" :title="t('auth.logout')"
         :disabled="loggingOut" @click="$emit('logout')">
         <Icon name="logout" :size="16" /><span v-if="!collapsed">{{ t('auth.logout') }}</span>
       </button>
@@ -76,4 +83,3 @@ const kidTone = (c) => (p.value === c.to ? 'text-primary' : 'text-ink/80 hover:b
     </div>
   </nav>
 </template>
-

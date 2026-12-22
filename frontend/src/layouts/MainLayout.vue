@@ -26,20 +26,20 @@ watch(() => route.path, () => { drawer.value = false })
 <template>
   <div class="min-h-screen bg-bg">
     <!-- Desktop: full sidebar · Tablet: icon rail · Mobile: drawer -->
-    <aside class="fixed bottom-3 left-3 top-3 z-30 hidden w-[4.5rem] overflow-hidden rounded-2xl border border-line/60 bg-surface shadow-[var(--shadow-card)] md:block lg:w-[13.5rem]">
-      <div class="hidden h-full lg:block"><NavMenu :operator="name" :job-title="user.jobTitle" :logging-out="loggingOut" :logout-error="logoutError" @logout="logout" /></div>
-      <div class="h-full lg:hidden"><NavMenu collapsed :operator="name" :job-title="user.jobTitle" :logging-out="loggingOut" :logout-error="logoutError" @logout="logout" /></div>
+    <aside class="fixed bottom-3 left-3 top-3 z-30 hidden w-[4.5rem] overflow-hidden rounded-2xl border border-line/60 bg-surface shadow-[var(--shadow-card)] md:block lg:w-[15rem]">
+      <div class="hidden h-full lg:block"><NavMenu :operator="name" :job-title="user.jobTitle" :role="user.role" :logging-out="loggingOut" :logout-error="logoutError" @logout="logout" /></div>
+      <div class="h-full lg:hidden"><NavMenu collapsed :operator="name" :job-title="user.jobTitle" :role="user.role" :logging-out="loggingOut" :logout-error="logoutError" @logout="logout" /></div>
     </aside>
 
     <div v-if="drawer" class="drawer fixed inset-0 z-40 md:!hidden">
       <div class="absolute inset-0 bg-ink/40" @click="drawer = false"></div>
       <aside class="relative h-full w-64 max-w-[85%] bg-surface shadow-xl">
         <button type="button" class="btn absolute right-3 top-3 w-9 !px-0" :aria-label="t('nav.close')" @click="drawer = false"><Icon name="close" /></button>
-        <NavMenu :operator="name" :job-title="user.jobTitle" :logging-out="loggingOut" :logout-error="logoutError" @logout="logout" />
+        <NavMenu :operator="name" :job-title="user.jobTitle" :role="user.role" :logging-out="loggingOut" :logout-error="logoutError" @logout="logout" />
       </aside>
     </div>
 
-    <div class="md:pl-[5.25rem] lg:pl-[14.75rem]">
+    <div class="md:pl-[5.25rem] lg:pl-[16.25rem]">
       <header class="mx-auto flex max-w-[1480px] flex-wrap items-center gap-2.5 px-4 pt-3 sm:px-5">
         <button type="button" class="btn menu-btn w-9 !px-0 md:hidden" :aria-label="t('nav.open')" @click="drawer = true"><Icon name="menu" /></button>
         <div class="ml-auto flex items-center gap-2 sm:gap-3">
