@@ -28,6 +28,7 @@ const items = [
   { to: '/movements', key: 'nav.movements', icon: 'history' },
   { to: '/reports', key: 'nav.reports', icon: 'chart', section: 'nav.reporting' },
   { to: '/shopee', key: 'nav.shopee', icon: 'box' },
+  { to: '/deletions', key: 'nav.deletions', icon: 'trash' },
 ]
 const openGroup = computed(() => items.find((i) => i.children && (p.value === i.to || p.value.startsWith(i.to + '/')))?.to ?? null)
 // active page: solid pill with a light bar on its left; a group whose sub-page is open: tinted

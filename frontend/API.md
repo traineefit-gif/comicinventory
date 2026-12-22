@@ -29,7 +29,7 @@
 | POST | `/session` | ในโหมดกุญแจ รับ `{key}` แล้วคืน `{name,role}` และตั้ง HttpOnly SameSite=Strict cookie |
 | DELETE | `/session` | ยกเลิก session และล้าง cookie ตอบ 204 |
 
-ทุกเส้นทางธุรกิจต้องมี session ส่ง `X-Inventory: 1` สำหรับคำขอที่แก้ไขข้อมูล รวมถึงการเข้าสู่ระบบ ส่ง `Content-Type: application/json` ถ้ามี body ไม่เปิดข้าม origin ห้ามส่งกุญแจใน URL ทั้ง staff และ admin ใช้ข้อมูลคลังร่วมกัน เฉพาะ admin ลบรายการได้ วิธีจัดการบัญชีอยู่ใน [README](../README.md)
+ทุกเส้นทางธุรกิจต้องมี session ส่ง `X-Inventory: 1` สำหรับคำขอที่แก้ไขข้อมูล รวมถึงการเข้าสู่ระบบ ส่ง `Content-Type: application/json` ถ้ามี body ไม่เปิดข้าม origin ห้ามส่งกุญแจใน URL ทั้ง staff และ admin ใช้ข้อมูลคลังร่วมกัน ทุกคนลบหนังสือ (`DELETE /api/books/:id`) และการ์ด (`DELETE /api/cards/:id`) ได้ การลบอื่นเฉพาะ admin วิธีจัดการบัญชีอยู่ใน [README](../README.md)
 
 ## รายการและสรุป
 
@@ -68,6 +68,7 @@
 | DELETE | `/books/:id`, `/cards/:id`, `/locations/:id` | 204 เมื่อลบสำเร็จ หนังสือและการ์ดลบประวัติที่เกี่ยวข้องด้วย ชั้นที่ยังมีการอ้างอิงจะตอบ 409 |
 | GET | `/stock-movements/summary?days=30` | จำนวนรายการ total, received, issued และร้อยละที่เปลี่ยนจากช่วงก่อนหน้า |
 | GET | `/stock-movements` | กรองด้วย search, days, from, to, item_type, category, activity และ issue_channel พร้อม pagination limit สูงสุด 1000 คืน `{items,total,categories}` วันที่รูปแบบ YYYY-MM-DD มีลำดับก่อน days ช่องทางรับ `shopee`, `facebook` หรือ `none` และเลือกเฉพาะรายการเบิกออก |
+| GET | `/deletions` | บันทึกการลบหนังสือ/การ์ด ใหม่สุดก่อน กรองด้วย item_type (`book` หรือ `card`) และ search (ชื่อ, ISBN/EAN, ผู้ลบ) พร้อม pagination limit สูงสุด 100 คืน `{items,total}` แถวถูกเขียนในธุรกรรมเดียวกับการลบและไม่มีทางแก้ไข |
 
 - รับเข้า 1–200 รายการต่อบิล ทุกแถวต้องมี quantity 1–9999, cost_price ตั้งแต่ 0, sell_price มากกว่า 0 และเลือก location_id ได้ หากระบุชั้นที่ปิดหรือไม่มีอยู่จะตอบ 409 และยกเลิกทั้งบิล คืน 201 พร้อม receipt_no, titles, units, total_cost, new_books หรือ new_cards และ price_changes
 - เบิกออกใช้ quantity 1–9999, unit_price ตั้งแต่ 0, purpose เป็น sale, use หรือ other และ note ไม่เกิน 100 ตัวอักษร คืน 201 เมื่อสำเร็จ การรับและเบิกใช้ราคาทศนิยมสูงสุด 2 ตำแหน่ง

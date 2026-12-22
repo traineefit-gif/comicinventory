@@ -14,6 +14,7 @@ import { router as cardPrices } from './routes/card-prices.js'
 import { router as locations } from './routes/locations.js'
 import { router as movements } from './routes/movements.js'
 import { ingest as shopeeIngest, router as shopee } from './routes/shopee.js'
+import { router as deletions } from './routes/deletions.js'
 
 export const app = express()
 const google = 'https://accounts.google.com/gsi/'
@@ -71,6 +72,7 @@ app.use('/api/card-prices', cardPrices)
 app.use('/api/locations', locations)
 app.use('/api/stock-movements', movements)
 app.use('/api/shopee', shopee)
+app.use('/api/deletions', deletions)
 app.use('/api', (_req, res) => res.status(404).json({ error: 'not found' }))
 
 const dist = fileURLToPath(new URL('../../frontend/dist', import.meta.url))

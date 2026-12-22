@@ -5,6 +5,7 @@ import { GOOGLE_CLIENT_ID, HOST, PRODUCTION, SESSION_MAX_MS, SESSION_IDLE_MS, SH
 import { authorizedGoogleEmail, loadStaffAccounts, sessionProfile } from '../lib/staff-auth.js'
 import { PgRateLimitStore, openPgSessionStore, pgChallengeStore } from '../lib/pg-session-store.js'
 
+const STAFF_DELETES = /^\/(books|cards)\/\d+\/?$/ // paths under /api
 const browserCookieLifetime = Math.min(SESSION_MAX_MS, SESSION_IDLE_MS)
 const secure = PRODUCTION || process.env.APP_ORIGIN?.startsWith('https://') === true
 const cookie = secure ? '__Host-inventory' : 'inventory'
@@ -198,7 +199,8 @@ export async function installAccess(app) {
   app.use('/api', async (req, res, next) => {
     req.user = await readSessionUser(tokenOf(req))
     if (!req.user) return res.status(401).json({ error: 'authentication required' })
-    if (req.method === 'DELETE' && req.user.role !== 'admin') return res.status(403).json({ error: 'forbidden' })
+    // any staff member may delete a book or a card; every other delete (shelves, card sets) stays admin-only
+    if (req.method === 'DELETE' && req.user.role !== 'admin' && !STAFF_DELETES.test(req.path)) return res.status(403).json({ error: 'forbidden' })
     next()
   })
   app.use('/api/books/lookup', limiter(60))

@@ -4,7 +4,8 @@ import { ref, watch } from 'vue'
 import { t } from '@/i18n'
 import Icon from '@/components/Icon.vue'
 
-// "..." button with a delete entry
+// "..." button with a delete entry, for admins only unless forStaff (books and cards may be deleted by any staff member)
+defineProps({ forStaff: Boolean })
 defineEmits(['delete'])
 const open = ref(false)
 const root = ref(null)
@@ -23,7 +24,7 @@ watch(() => user.value?.role, () => { open.value = false })
 </script>
 
 <template>
-  <div v-if="user?.role === 'admin'" ref="root" class="relative">
+  <div v-if="user && (forStaff || user.role === 'admin')" ref="root" class="relative">
     <button type="button" :aria-label="t('book.menu')" aria-haspopup="menu" :aria-expanded="open" class="flex h-9 w-9 items-center justify-center rounded-full text-ink/70 hover:bg-secondary" @click="open = !open">
       <Icon name="dots" />
     </button>

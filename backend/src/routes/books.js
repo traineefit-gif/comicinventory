@@ -7,6 +7,7 @@ import { HttpError, likeOf, paging, toId } from '../lib/http.js'
 import { stockList } from '../lib/stock.js'
 import { lookupBook, seriesRows } from '../lib/book-lookup.js'
 import { newReceipt } from '../lib/receipts.js'
+import { logDeletion } from '../lib/deletion-log.js'
 
 const ISBN_RE = /^([0-9]{13}|[0-9]{9}[0-9X])$/ // same rule as the books table
 
@@ -333,11 +334,23 @@ router.patch('/:id', async (req, res) => {
   res.json((await query(`SELECT * FROM (${BOOKS_BASE}) x WHERE id = $1`, [id])).rows[0])
 })
 
-// ---- delete a book together with everything that points at it ----
+// ---- delete a book together with everything that points at it; the deletion log keeps who, when and what ----
 router.delete('/:id', async (req, res) => {
   const id = toId(req.params.id)
   const found = await tx(async (c) => {
-    if (!(await c.query('SELECT 1 FROM "MD_books" WHERE id = $1 FOR UPDATE', [id])).rowCount) return 0
+    const book = (await c.query('SELECT * FROM "MD_books" WHERE id = $1 FOR UPDATE', [id])).rows[0]
+    if (!book) return 0
+    const shelves = (await c.query(
+      `SELECT coalesce(l.code, '') AS code, i.quantity_on_hand AS quantity FROM "TD_book_inventory" i
+         LEFT JOIN "MD_locations" l ON l.id = i.location_id WHERE i.book_id = $1 ORDER BY l.code`, [id])).rows
+    const moves = (await c.query('SELECT count(*)::int AS n FROM "TD_stock_movements" WHERE book_id = $1', [id])).rows[0].n
+    const counted = shelves.filter((s) => s.quantity != null)
+    await logDeletion(c, {
+      type: 'book', id, by: req.user.name, movements: moves, snapshot: { ...book, shelves },
+      name: (book.title_th || book.title_en || book.title_jp || '') + (book.volume_label ? ' เล่ม ' + book.volume_label : ''),
+      code: book.isbn, quantity: counted.length ? counted.reduce((n, s) => n + s.quantity, 0) : null,
+      locations: shelves.filter((s) => s.code).map((s) => s.quantity != null ? `${s.code} (${s.quantity})` : s.code).join(', '),
+    })
     for (const sql of [
       'DELETE FROM "TD_stock_movements" WHERE book_id = $1',
       'DELETE FROM "TD_stock_receipt_items" WHERE book_id = $1',

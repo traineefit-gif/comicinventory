@@ -6,7 +6,6 @@ import { api } from '@/api'
 import { baht } from '@/utils/format.js'
 import { t } from '@/i18n'
 import { localized } from '@/utils/lang.js'
-import { user } from '@/stores/session.js'
 import { describeCard } from '@/utils/cardDescribe.js'
 import Cover from '@/components/Cover.vue'
 import Icon from '@/components/Icon.vue'
@@ -15,7 +14,6 @@ import StatusBadge from '@/components/StatusBadge.vue'
 
 const props = defineProps({ item: Object, kind: { type: String, default: 'books' } })
 const emit = defineEmits(['close', 'changed', 'delete'])
-const isAdmin = computed(() => user.value?.role === 'admin') // the API allows deleting to admins only
 const title = computed(() => localized(props.item, 'title'))
 const author = computed(() => localized(props.item, 'author'))
 const name = computed(() => title.value + (props.item.volume_label || props.item.volume != null ? ` · ${t('book.volume')} ${props.item.volume_label || props.item.volume}` : ''))
@@ -121,7 +119,7 @@ const coverSrc = computed(() => (ed.on ? ed.f.cover_url?.trim() || null : props.
           <p v-if="kind === 'cards'" class="w-full truncate text-xs text-ink/70">{{ item.subtitle }}</p>
           <div v-if="!ed.on" class="flex flex-wrap gap-2">
             <button type="button" class="btn !min-h-9 gap-1.5 !rounded-full !px-3.5 !text-xs text-primary" @click="startEdit"><Icon name="pencil" :size="14" />{{ t(kind === 'cards' ? 'ce.edit' : 'be.edit') }}</button>
-            <button v-if="isAdmin" type="button" class="btn !min-h-9 gap-1.5 !rounded-full !px-3.5 !text-xs text-danger hover:!border-danger/40 hover:!bg-danger/10" @click="emit('delete', item)"><Icon name="trash" :size="14" />{{ t('action.delete') }}</button>
+            <button type="button" class="btn !min-h-9 gap-1.5 !rounded-full !px-3.5 !text-xs text-danger hover:!border-danger/40 hover:!bg-danger/10" @click="emit('delete', item)"><Icon name="trash" :size="14" />{{ t('action.delete') }}</button>
           </div>
         </div>
       </div>

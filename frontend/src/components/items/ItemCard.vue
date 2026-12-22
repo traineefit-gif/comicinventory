@@ -37,7 +37,7 @@ const stock = computed(() => STOCK_STATUS[props.item.status] ?? STOCK_STATUS.not
       <StockQuantity :quantity="item.quantity" :status="item.status" :unit="unit" />
     </div>
     <button v-if="withDetail" type="button" class="btn hidden !min-h-9 whitespace-nowrap !px-2 !text-[13px] sm:inline-flex" @click="$emit('detail', item)">{{ t('action.detail') }}<Icon name="chevronRight" :size="14" /></button>
-    <ActionMenu @delete="$emit('delete', item)" />
+    <ActionMenu for-staff @delete="$emit('delete', item)" />
   </article>
 
   <article v-else-if="kind === 'books'" class="book-tile card card-hover flex min-w-0 flex-col rounded-[20px] border border-line/70 p-2 sm:p-2.5">
@@ -67,7 +67,7 @@ const stock = computed(() => STOCK_STATUS[props.item.status] ?? STOCK_STATUS.not
           <button v-if="withDetail" type="button" class="btn min-w-0 flex-1 gap-1 !min-h-9 !rounded-full !border-transparent !bg-secondary !px-1.5 !text-xs !text-primary sm:!text-sm" @click="$emit('detail', item)">
             {{ t('action.detail') }}<Icon name="chevronRight" :size="14" class="shrink-0" />
           </button>
-          <ActionMenu class="shrink-0 border-l border-line" @delete="$emit('delete', item)" />
+          <ActionMenu for-staff class="shrink-0 border-l border-line" @delete="$emit('delete', item)" />
         </div>
       </div>
     </div>
@@ -85,12 +85,12 @@ const stock = computed(() => STOCK_STATUS[props.item.status] ?? STOCK_STATUS.not
         <StockQuantity class="mt-auto pt-1" :quantity="item.quantity" :status="item.status" :unit="unit" />
         <div class="flex items-center gap-1">
           <button type="button" class="btn whitespace-nowrap !px-2" :class="compact ? 'mr-auto !min-h-8 !border-transparent !bg-secondary !text-xs !text-primary' : '!min-h-9 flex-1 !text-[13px]'" @click="$emit('detail', item)">{{ t('action.detail') }}<Icon v-if="!compact" name="chevronRight" :size="14" /></button>
-          <ActionMenu @delete="$emit('delete', item)" />
+          <ActionMenu for-staff @delete="$emit('delete', item)" />
         </div>
       </template>
       <div v-else class="mt-auto flex items-center justify-between pt-1">
         <StockQuantity :quantity="item.quantity" :status="item.status" :unit="unit" />
-        <ActionMenu @delete="$emit('delete', item)" />
+        <ActionMenu for-staff @delete="$emit('delete', item)" />
       </div>
     </div>
   </article>

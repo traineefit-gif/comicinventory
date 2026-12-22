@@ -67,6 +67,7 @@ export const api = {
   movementsSummary: (params, signal) => request('/stock-movements/summary?' + new URLSearchParams(params), { signal }),
   shopeeSummary: (params, signal) => request('/shopee/summary?' + new URLSearchParams(params), { signal }),
   shopeeOrders: (params, signal) => request('/shopee/orders?' + new URLSearchParams(params), { signal }),
+  deletions: (params, signal) => request('/deletions?' + new URLSearchParams(params), { signal }),
   movementsFinance: (params, signal) => request('/stock-movements/finance?' + new URLSearchParams(params), { signal }),
   listMovements(params, signal) {
     const q = new URLSearchParams()

@@ -1,4 +1,5 @@
 import { coverUrl, issueFields, money, receiptItems, text } from '../lib/validation.js'
+import { logDeletion } from '../lib/deletion-log.js'
 import { Router } from 'express'
 import { query, tx } from '../db.js'
 import { HttpError, toId } from '../lib/http.js'
@@ -308,8 +309,15 @@ router.patch('/:id', async (req, res) => {
 router.delete('/:id', async (req, res) => {
   const id = toId(req.params.id)
   await tx(async (c) => {
-    const card = await c.query('SELECT id FROM "MD_cards" WHERE id = $1 FOR UPDATE', [id])
-    if (!card.rowCount) throw new HttpError(404, 'not found')
+    const card = (await c.query(
+      `SELECT c.*, l.code AS location_code FROM "MD_cards" c LEFT JOIN "MD_locations" l ON l.id = c.location_id WHERE c.id = $1 FOR UPDATE OF c`, [id])).rows[0]
+    if (!card) throw new HttpError(404, 'not found')
+    const moves = (await c.query('SELECT count(*)::int AS n FROM "TD_stock_movements" WHERE card_id = $1', [id])).rows[0].n
+    await logDeletion(c, {
+      type: 'card', id, by: req.user.name, movements: moves, snapshot: card, name: card.title,
+      code: card.ean13 || [card.set_code, card.card_number].filter(Boolean).join(' ') || card.product_code,
+      quantity: card.quantity_on_hand, locations: card.location_code,
+    })
     await c.query('DELETE FROM "TD_stock_movements" WHERE card_id = $1', [id])
     await c.query('DELETE FROM "TD_stock_receipt_items" WHERE card_id = $1', [id])
     await c.query('DELETE FROM "MD_cards" WHERE id = $1', [id])
