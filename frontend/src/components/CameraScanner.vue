@@ -201,20 +201,20 @@ onBeforeUnmount(() => { stop(); clearTimeout(flashTimer) })
 </script>
 
 <template>
-  <Modal dark width="max-w-lg" labelledby="cam-title" @close="emit('close')">
-    <div class="flex items-center gap-3 px-5 py-4">
+  <Modal dark mobile-full width="max-w-lg" labelledby="cam-title" @close="emit('close')">
+    <div class="flex shrink-0 items-center gap-3 px-5 py-4 max-sm:px-4 max-sm:pb-3 max-sm:pt-[max(0.75rem,env(safe-area-inset-top))]">
       <span class="text-primary"><Icon name="scan" :size="24" /></span>
       <h2 id="cam-title" class="flex-1 text-base font-bold">{{ t(title) }}</h2>
-      <button type="button" class="btn !min-h-9 w-9 !px-0" :aria-label="t('action.close')" data-autofocus @click="emit('close')"><Icon name="close" :size="18" /></button>
+      <button type="button" class="btn !min-h-9 w-9 !px-0 max-sm:!min-h-11 max-sm:w-11" :aria-label="t('action.close')" data-autofocus @click="emit('close')"><Icon name="close" :size="20" /></button>
     </div>
-    <div class="relative overflow-hidden bg-black">
-      <video ref="video" playsinline muted class="aspect-[4/3] w-full object-cover"></video>
+    <div class="relative overflow-hidden bg-black max-sm:min-h-[38vh] max-sm:flex-1">
+      <video ref="video" playsinline muted class="aspect-[4/3] w-full object-cover max-sm:absolute max-sm:inset-0 max-sm:aspect-auto max-sm:h-full"></video>
       <div class="pointer-events-none absolute inset-0 flex items-center justify-center" aria-hidden="true">
         <div class="rounded-2xl border-2 shadow-[0_0_0_9999px_rgba(0,0,0,.45)] transition-colors duration-150"
-          :class="[flash ? 'border-success bg-success/25' : 'border-primary', mode === 'photo' ? 'aspect-[5/7] h-[82%]' : mode === 'shelf' ? 'aspect-square w-[56%]' : 'h-[42%] w-4/5']"></div>
+          :class="[flash ? 'border-success bg-success/25' : 'border-primary', mode === 'photo' ? 'aspect-[5/7] h-[82%]' : mode === 'shelf' ? 'aspect-square w-[56%]' : 'h-[42%] max-h-40 w-4/5']"></div>
       </div>
     </div>
-    <div class="space-y-2 px-5 py-4">
+    <div class="shrink-0 space-y-2 px-5 py-4 max-sm:max-h-[52vh] max-sm:overflow-y-auto max-sm:px-4 max-sm:pb-[max(1rem,env(safe-area-inset-bottom))]">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <p role="status" class="min-w-0 flex-1 text-sm" :class="failed ? 'font-medium text-danger' : 'text-ink/80'">{{ t(imageBusy ? 'cam.readingImage' : statusKey) }}</p>
         <button v-if="mode === 'photo'" type="button" class="btn btn-primary shrink-0" :disabled="statusKey !== aim" @click="capturePhoto">

@@ -221,15 +221,15 @@ const INP = 'h-10 w-16 rounded-xl border border-line bg-surface px-1 text-center
   </section>
 
   <div class="flex flex-wrap items-start gap-3">
-    <button type="button" class="btn btn-primary gap-2 !px-4" @click="cameraOpen = true">
+    <button type="button" class="btn btn-primary gap-2 !px-4 max-sm:min-h-12 max-sm:w-full" @click="cameraOpen = true">
       <Icon name="barcode" :size="18" />{{ t('cam.btn') }}
       <span v-if="pending.length" class="rounded-full bg-white/25 px-2 text-xs">{{ t('ct.tallyWaiting', { n: pending.length }) }}</span>
     </button>
-    <form class="flex min-w-0 flex-col gap-1" @submit.prevent="submitTyped(onScan)">
+    <form class="flex min-w-0 flex-col gap-1 max-sm:w-full" @submit.prevent="submitTyped(onScan)">
       <div class="flex gap-2">
         <input v-model="typed" inputmode="numeric" maxlength="20" :placeholder="t('ct.typeIsbn')" :aria-label="t('ct.typeIsbn')" :aria-invalid="!!typedError"
-          class="h-10 w-56 min-w-0 rounded-xl border border-line bg-surface px-3 text-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30">
-        <button type="submit" class="btn gap-1.5 !px-3"><Icon name="plus" :size="16" />{{ t('ct.addIsbn') }}</button>
+          class="h-10 w-56 min-w-0 rounded-xl max-sm:h-11 max-sm:flex-1 border border-line bg-surface px-3 text-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30">
+        <button type="submit" class="btn gap-1.5 !px-3 max-sm:min-h-11"><Icon name="plus" :size="16" />{{ t('ct.addIsbn') }}</button>
       </div>
       <p v-if="typedError && !cameraOpen" role="alert" class="text-xs text-danger">{{ typedError }}</p>
     </form>
@@ -240,13 +240,13 @@ const INP = 'h-10 w-16 rounded-xl border border-line bg-surface px-1 text-center
     <div class="space-y-2 border-t border-line pt-3">
       <form class="flex gap-2" @submit.prevent="submitTyped(tallyAdd)">
         <input v-model="typed" inputmode="numeric" maxlength="20" :placeholder="t('ct.typeIsbn')" :aria-label="t('ct.typeIsbn')"
-          class="h-9 min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 text-sm focus:border-primary focus:outline-none">
-        <button type="submit" class="btn !min-h-9 gap-1 !px-3 text-sm"><Icon name="plus" :size="15" />{{ t('ct.addIsbn') }}</button>
+          class="h-9 min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 text-sm focus:border-primary focus:outline-none max-sm:h-11 max-sm:text-base">
+        <button type="submit" class="btn !min-h-9 gap-1 !px-3 text-sm max-sm:!min-h-11"><Icon name="plus" :size="15" />{{ t('ct.addIsbn') }}</button>
       </form>
       <p v-if="typedError" role="alert" class="text-xs text-danger">{{ typedError }}</p>
       <p v-if="!tally.length" class="py-2 text-center text-sm text-ink/60">{{ t('ct.tallyEmpty') }}</p>
-      <ul v-else class="max-h-56 space-y-1.5 overflow-y-auto pr-1" aria-live="polite">
-        <li v-for="e in tally" :key="e.isbn" class="flex items-center gap-2 rounded-lg border border-line px-2.5 py-1.5 text-sm">
+      <ul v-else class="space-y-1.5 sm:max-h-56 sm:overflow-y-auto sm:pr-1" aria-live="polite">
+        <li v-for="e in tally" :key="e.isbn" class="flex items-center gap-2 rounded-lg border border-line px-2.5 py-1.5 text-sm max-sm:py-2">
           <div class="min-w-0 flex-1">
             <p class="truncate font-semibold">
               <template v-if="e.state === 'ok'">{{ name(e.book) }}</template>
@@ -257,14 +257,14 @@ const INP = 'h-10 w-16 rounded-xl border border-line bg-surface px-1 text-center
             <p v-if="e.error" class="text-xs text-danger">{{ e.error }}</p>
           </div>
           <template v-if="e.state === 'ok'">
-            <button type="button" class="grid size-7 place-items-center rounded-md border border-line" :aria-label="'−1 ' + e.isbn" :disabled="e.busy" @click="tallyStep(e, -1)"><Icon name="minus" :size="14" /></button>
+            <button type="button" class="grid size-7 place-items-center rounded-md max-sm:size-10 border border-line" :aria-label="'−1 ' + e.isbn" :disabled="e.busy" @click="tallyStep(e, -1)"><Icon name="minus" :size="14" /></button>
             <span class="w-8 text-center text-base font-bold tabular-nums">{{ e.count }}</span>
-            <button type="button" class="grid size-7 place-items-center rounded-md border border-line" :aria-label="'+1 ' + e.isbn" :disabled="e.busy" @click="tallyStep(e, 1)"><Icon name="plus" :size="14" /></button>
+            <button type="button" class="grid size-7 place-items-center rounded-md max-sm:size-10 border border-line" :aria-label="'+1 ' + e.isbn" :disabled="e.busy" @click="tallyStep(e, 1)"><Icon name="plus" :size="14" /></button>
           </template>
-          <button type="button" class="grid size-7 place-items-center rounded-md text-ink/50 hover:text-danger" :aria-label="t('action.delete') + ' ' + e.isbn" :disabled="e.busy" @click="tallyDrop(e)"><Icon name="x" :size="14" /></button>
+          <button type="button" class="grid size-7 place-items-center rounded-md max-sm:size-10 text-ink/50 hover:text-danger" :aria-label="t('action.delete') + ' ' + e.isbn" :disabled="e.busy" @click="tallyDrop(e)"><Icon name="x" :size="14" /></button>
         </li>
       </ul>
-      <button v-if="pending.length" type="button" class="btn btn-primary w-full gap-2" :disabled="savingAll" @click="saveTally">
+      <button v-if="pending.length" type="button" class="btn btn-primary w-full gap-2 max-sm:min-h-12" :disabled="savingAll" @click="saveTally">
         <Icon name="check" :size="16" />{{ t('ct.tallySave', { n: pending.length }) }}
       </button>
     </div>
