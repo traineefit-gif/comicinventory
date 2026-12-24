@@ -14,6 +14,8 @@ export const PORT = integer('PORT', 3000, 1, 65535)
 const store = process.env.SESSION_STORE || (process.env.VERCEL ? 'postgres' : 'sqlite')
 if (!['postgres', 'sqlite'].includes(store)) throw new Error('Invalid setting SESSION_STORE')
 export const SHARED_STATE = store === 'postgres'
+// AI calls per minute for the whole shop (card price search, card details, photo and barcode reading)
+export const AI_SHOP_LIMIT = integer('AI_SHOP_LIMIT', 40, 1, 10000)
 export const DB_POOL_MAX = integer('DB_POOL_MAX', process.env.VERCEL ? 3 : 10, 1, 100)
 export const SESSION_MAX_MS = integer('SESSION_MAX_HOURS', 720, 1, 8760) * 3600000
 export const SESSION_IDLE_MS = integer('SESSION_IDLE_HOURS', 168, 1, 8760) * 3600000

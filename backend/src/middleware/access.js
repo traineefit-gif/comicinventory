@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
-import { rateLimit } from 'express-rate-limit'
+import { ipKeyGenerator, rateLimit } from 'express-rate-limit'
 import { OAuth2Client } from 'google-auth-library'
-import { GOOGLE_CLIENT_ID, HOST, PRODUCTION, SESSION_MAX_MS, SESSION_IDLE_MS, SHARED_STATE } from '../config.js'
+import { AI_SHOP_LIMIT, GOOGLE_CLIENT_ID, HOST, PRODUCTION, SESSION_MAX_MS, SESSION_IDLE_MS, SHARED_STATE } from '../config.js'
 import { authorizedGoogleEmail, loadStaffAccounts, sessionProfile } from '../lib/staff-auth.js'
 import { PgRateLimitStore, openPgSessionStore, pgChallengeStore } from '../lib/pg-session-store.js'
 
@@ -17,13 +17,22 @@ const readCookie = (req, name) => req.get('cookie')?.split(/;\s*/)
   .find(value => value.startsWith(name + '='))?.slice(name.length + 1)
 
 // A named limiter is shared across serverless instances when SHARED_STATE is on.
-export function limiter(limit, name) {
+// by: 'ip' (default), 'user' (the signed-in staff member, falling back to the IP) or 'shop' (one count for everyone).
+export function limiter(limit, name, by = 'ip') {
   return rateLimit({
     windowMs: 60000, limit, standardHeaders: 'draft-8', legacyHeaders: false,
     message: { error: 'too many requests' },
     ...(name && SHARED_STATE && { store: new PgRateLimitStore(name + ':') }),
+    ...(by !== 'ip' && { keyGenerator: (req) => by === 'shop' ? 'shop' : userKey(req) }),
   })
 }
+// The staff name is hashed so SYS_rate_limits holds no personal data.
+const userKey = (req) => req.user?.name ? 'u:' + digest('limit:' + req.user.name).toString('hex').slice(0, 32) : 'ip:' + ipKeyGenerator(req.ip)
+
+// The card AI calls count per staff member and against one shop-wide cap per minute, so no one person can spend
+// the shared Gemini / Tavily quota, and the counts hold however many serverless instances are running.
+const aiShop = limiter(AI_SHOP_LIMIT, 'ai-shop', 'shop')
+export const aiLimit = (limit, name) => [limiter(limit, name, 'user'), aiShop]
 
 function memoryChallengeStore(capacity) {
   const challenges = new Map()
@@ -203,6 +212,8 @@ export async function installAccess(app) {
     if (req.method === 'DELETE' && req.user.role !== 'admin' && !STAFF_DELETES.test(req.path)) return res.status(403).json({ error: 'forbidden' })
     next()
   })
-  app.use('/api/books/lookup', limiter(60))
+  // ISBN lookup runs for every scan on the receive page and only reaches the AI for books not in stock yet,
+  // so it counts per staff member only, not against the shop-wide AI cap.
+  app.use('/api/books/lookup', limiter(60, 'book-lookup', 'user'))
   return () => sessions?.close()
 }
