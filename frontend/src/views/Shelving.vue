@@ -30,7 +30,9 @@ const loading = ref(true)
 const lookup = ref(false)
 const saving = ref(false)
 const shelfLocked = computed(() => !!rows.value.length || lookup.value || saving.value)
-const error = ref('')
+const error = ref(null)
+const lastScanned = ref(null)
+const bookQueue = []
 const success = ref(null)
 const ctrl = new AbortController()
 const { found, state, reset } = useItemSearch('books')
@@ -50,7 +52,7 @@ loadShelves()
 onBeforeUnmount(() => ctrl.abort())
 
 watch(shelfId, () => {
-  error.value = ''
+  error.value = null
   shelfError.value = ''
   success.value = null
   shelfCode.value = ''
@@ -78,53 +80,85 @@ function chooseShelf(shelf) {
   shelfId.value = String(shelf.id)
 }
 
-async function addBook(key) {
-  if (!destination.value || lookup.value || saving.value) return
-  lookup.value = true
-  error.value = ''
-  success.value = null
+async function resolveBook(key) {
   try {
     const { book, shelves: stock } = await api.bookShelves(key, ctrl.signal)
+    if (ctrl.signal.aborted) return {}
     const available = stock.find(shelf => shelf.location_id === null)?.quantity ?? 0
     const row = rows.value.find(row => row.book.id === book.id)
     if (!available || (row && (Number(row.quantity) || 0) >= Math.min(9999, available))) {
-      error.value = 'sh.noStock'
-    } else if (row) {
+      return { message: 'sh.noStock' }
+    }
+    if (row) {
       row.available = available
       row.quantity = (Number(row.quantity) || 0) + 1
-    } else if (rows.value.length === 200) {
-      error.value = 'sh.batchLimit'
-    } else {
-      rows.value.push({ book, available, quantity: 1 })
+      return { row }
     }
+    if (rows.value.length >= 200) return { message: 'sh.batchLimit' }
+    rows.value.push({ book, available, quantity: 1 })
+    return { row: rows.value.at(-1) }
   } catch (e) {
-    if (!ctrl.signal.aborted) error.value = e.status === 404 ? 'sh.bookMissing' : 'state.errorBody'
-  } finally {
-    lookup.value = false
-    await nextTick()
-    bookInput.value?.focus()
-    bookInput.value?.select()
+    return { message: e.status === 404 ? 'sh.bookMissing' : 'state.errorBody' }
   }
 }
 
-async function scanBook(raw = isbn.value) {
-  const code = normIsbn(raw)
-  if (!ISBN_RE.test(code)) { error.value = 'rc.invalid'; return }
+async function addBook(key, scanned = false) {
+  if (!destination.value || saving.value || (lookup.value && !scanned)) return
+  bookQueue.push({ key, scanned })
+  if (lookup.value) return
+  lookup.value = true
+  success.value = null
+  try {
+    while (bookQueue.length && !ctrl.signal.aborted) {
+      const entry = bookQueue.shift()
+      if (!entry.scanned) error.value = null
+      const { row, message } = await resolveBook(entry.key)
+      if (ctrl.signal.aborted) return
+      if (message) {
+        error.value = { message, isbn: entry.scanned ? entry.key : null }
+      } else if (entry.scanned) {
+        lastScanned.value = row
+        if (error.value?.isbn === entry.key) error.value = null
+      }
+    }
+  } finally {
+    lookup.value = false
+    await nextTick()
+    if (!camera.value) {
+      bookInput.value?.focus()
+      bookInput.value?.select()
+    }
+  }
+}
+
+function scanBook() {
+  if (lookup.value || saving.value) return
+  const code = normIsbn(isbn.value)
+  if (!ISBN_RE.test(code)) { error.value = { message: 'rc.invalid' }; return }
   isbn.value = ''
-  await addBook(code)
+  addBook(code)
+}
+
+function openBookCamera() {
+  lastScanned.value = null
+  error.value = null
+  camera.value = 'book'
 }
 
 function onDetect(code) {
-  const mode = camera.value
-  camera.value = ''
-  if (mode === 'shelf') scanShelf(code)
-  else scanBook(code)
+  if (camera.value === 'shelf') {
+    camera.value = ''
+    scanShelf(code)
+  } else if (camera.value === 'book') {
+    isbn.value = ''
+    addBook(code, true)
+  }
 }
 
 async function submit() {
   if (!destination.value || !valid.value || saving.value || lookup.value) return
   saving.value = true
-  error.value = ''
+  error.value = null
   try {
     success.value = await api.shelveBooks({
       location_id: destination.value.id,
@@ -133,7 +167,7 @@ async function submit() {
     rows.value = []
     reset()
   } catch (e) {
-    error.value = e.status === 409 || e.status === 404 ? 'sh.stockChanged' : 'form.saveError'
+    error.value = { message: e.status === 409 || e.status === 404 ? 'sh.stockChanged' : 'form.saveError' }
   } finally {
     saving.value = false
     nextTick(() => bookInput.value?.focus())
@@ -191,7 +225,7 @@ async function submit() {
           <input ref="bookInput" v-model="isbn" :disabled="!destination || saving" class="mt-1 block h-11 w-full rounded-xl border border-line bg-surface px-3" inputmode="text" placeholder="978…" maxlength="25" autocomplete="off" required>
         </label>
         <button class="btn btn-primary" :disabled="!destination || lookup || saving" type="submit">{{ t('sh.add') }}</button>
-        <button class="btn" :disabled="!destination || lookup || saving" type="button" @click="camera = 'book'"><Icon name="camera" :size="16" />{{ t('sh.scanBook') }}</button>
+        <button class="btn" :disabled="!destination || lookup || saving" type="button" @click="openBookCamera"><Icon name="camera" :size="16" />{{ t('sh.scanBook') }}</button>
       </form>
       <p class="text-sm text-ink/70">{{ t(destination ? 'sh.searchHint' : 'sh.chooseFirst') }}</p>
       <ul v-if="destination && found.length" class="divide-y divide-line">
@@ -203,7 +237,9 @@ async function submit() {
     </section>
   </div>
 
-  <p v-if="error" role="alert" class="rounded-xl bg-danger-soft p-3 text-danger">{{ t(error) }}</p>
+  <p v-if="error && camera !== 'book'" role="alert" class="rounded-xl bg-danger-soft p-3 text-danger">
+    <span v-if="error.isbn" class="font-semibold">ISBN {{ error.isbn }} · </span>{{ t(error.message) }}
+  </p>
   <p v-if="success" role="status" class="rounded-xl bg-success/15 p-3 text-success">{{ t('sh.done', { units: success.units, code: success.code }) }}</p>
 
   <section class="card space-y-4 p-4 sm:p-5">
@@ -225,5 +261,24 @@ async function submit() {
       <button class="btn btn-primary" :disabled="!valid || saving || lookup" @click="submit">{{ t(saving ? 'state.loading' : 'sh.confirm') }}</button>
     </div>
   </section>
-  <CameraScanner v-if="camera" :mode="camera" @detect="onDetect" @close="camera = ''" />
+  <CameraScanner v-if="camera" :key="camera" :mode="camera" :continuous="camera === 'book'" @detect="onDetect" @close="camera = ''">
+    <div v-if="camera === 'book'" class="space-y-2 border-t border-line pt-3">
+      <p class="text-sm text-ink/70">{{ t('sh.continuousHint') }}</p>
+      <div role="status" class="space-y-1 text-sm">
+        <div class="flex flex-wrap items-center justify-between gap-x-3">
+          <p class="font-semibold">{{ t('sh.total', { n: units }) }}</p>
+          <p v-if="lookup" class="text-ink/70">{{ t('state.loading') }}</p>
+        </div>
+        <div v-if="lastScanned" class="flex items-center gap-2 rounded-lg border border-line p-2">
+          <Cover :src="lastScanned.book.cover_url" :title="localized(lastScanned.book, 'title')" :volume="lastScanned.book.volume" class="h-12 w-9 shrink-0 rounded" />
+          <p class="min-w-0 flex-1 break-words font-semibold">{{ localized(lastScanned.book, 'title') }}<span v-if="lastScanned.book.volume_label"> · {{ lastScanned.book.volume_label }}</span></p>
+          <span class="shrink-0 font-bold tabular-nums">{{ t('sh.total', { n: lastScanned.quantity }) }}</span>
+        </div>
+      </div>
+      <p v-if="error" role="alert" class="text-sm text-danger">
+        <span v-if="error.isbn" class="font-semibold">ISBN {{ error.isbn }} · </span>{{ t(error.message) }}
+      </p>
+      <button type="button" class="btn btn-primary w-full max-sm:min-h-12" @click="camera = ''">{{ t('sh.reviewScans') }}</button>
+    </div>
+  </CameraScanner>
 </template>
