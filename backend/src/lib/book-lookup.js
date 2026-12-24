@@ -4,6 +4,7 @@ import { identifyBook } from './ai.js'
 import { HttpError } from './http.js'
 import { BOOKS_BASE } from './inventory-queries.js'
 import { coverUrl } from './validation.js'
+import { agreesWithJapanese, sameSeries, seriesCandidates } from './series-match.js'
 
 // Discard an invalid external cover independently of the rest of the metadata.
 function externalCover(value) {
@@ -67,7 +68,7 @@ export async function lookupBook(isbn, hint, again) {
   if (!isbn) {
     if (!hint) throw new HttpError(400, 'isbn or q required')
     const all = await seriesRows()
-    const ai = tidyAi(await identifyBook({ isbn: '', evidence: null, series: all, hint, deep: true }), all)
+    const ai = tidyAi(await identifyBook({ isbn: '', evidence: null, series: seriesCandidates(all, [hint]), hint, deep: true }), all)
     const volume_label = String(ai?.volume_label ?? '')
     const s = ai?.series_label && all.find((x) => x.label === ai.series_label)
     if (s) return { found: false, draft: { cover_url: null, volume_label, source: 'set', ...s, label: undefined } }
@@ -103,7 +104,10 @@ export async function lookupBook(isbn, hint, again) {
     return out
   }
   const all = await seriesRows()
-  const ai = tidyAi(await identifyBook({ isbn, evidence, series: all, hint, deep: again }), all)
+  // only the series whose names resemble what the databases call this book (not the whole catalogue);
+  // openBD's "series" is the imprint (e.g. ジャンプコミックス), not the manga, so it is left out
+  const shown = seriesCandidates(all, [ext?.title, jp?.title_jp, jp?.title_en, hint])
+  const ai = tidyAi(await identifyBook({ isbn, evidence, series: shown, hint, deep: again }), all, jp?.title_jp)
   if (ai) {
     const volume = String(ai.volume_label || split.volume || '')
     const s = ai.series_label && all.find((x) => x.label === ai.series_label)
@@ -117,14 +121,17 @@ export async function lookupBook(isbn, hint, again) {
 }
 
 // Tidy an AI answer: a Thai title is kept only when it came from a web search (never a guess),
-// and a series the shop already has is recognised by its English / Japanese title even if the AI missed it.
-function tidyAi(ai, all) {
+// a series the shop already has is recognised by its English / Japanese title even if the AI missed it
+// (ignoring case, spaces and punctuation), and a series whose Japanese title contradicts the Japanese database
+// (openBD) is refused: that is another series such as a spin-off, and its authors must not be copied onto this book.
+function tidyAi(ai, all, japaneseTitle = '') {
   if (!ai) return ai
   const { _searched, ...out } = ai
   if (!_searched) out.title_th = ''
-  if (!out.series_label) {
-    const same = (a, b) => a && b && a.trim().toLowerCase() === b.trim().toLowerCase()
-    out.series_label = all.find((s) => same(s.title_en, out.title_en) || same(s.title_jp, out.title_jp))?.label ?? null
+  const picked = out.series_label && all.find((s) => s.label === out.series_label)
+  if (!picked || !agreesWithJapanese(picked, japaneseTitle)) {
+    const same = sameSeries(all, { title_en: out.title_en, title_jp: japaneseTitle || out.title_jp })
+    out.series_label = same && agreesWithJapanese(same, japaneseTitle) ? same.label : null
   }
   return out
 }

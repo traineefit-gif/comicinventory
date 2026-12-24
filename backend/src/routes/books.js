@@ -7,6 +7,7 @@ import { HttpError, likeOf, paging, toId } from '../lib/http.js'
 import { stockList } from '../lib/stock.js'
 import { lookupBook, seriesRows } from '../lib/book-lookup.js'
 import { newReceipt } from '../lib/receipts.js'
+import { sameSeries } from '../lib/series-match.js'
 import { logDeletion } from '../lib/deletion-log.js'
 
 const ISBN_RE = /^([0-9]{13}|[0-9]{9}[0-9X])$/ // same rule as the books table
@@ -172,8 +173,10 @@ router.post('/receive', async (req, res) => {
         const year = optYear(nb.publication_year), notes = optNotes(nb.notes)
         const language = text(nb.publication_language, 80) || null
         const website = httpUrl(nb.website_url, 'website_url')
-        // join the series with the same English title, or start a new one
-        let setId = names[0] ? (await c.query('SELECT id FROM "MD_book_sets" WHERE lower(title_en) = lower($1) LIMIT 1', [names[0]])).rows[0]?.id : null
+        // join the series with the same English (or else Japanese) title, ignoring case, spaces and punctuation, or start a new one
+        let setId = names[0] || names[2]
+          ? sameSeries((await c.query('SELECT id, title_en, title_jp FROM "MD_book_sets" ORDER BY id')).rows, { title_en: names[0], title_jp: names[2] })?.id ?? null
+          : null
         setId ??= (await c.query('INSERT INTO "MD_book_sets" (title_en, title_th, title_jp) VALUES ($1, $2, $3) RETURNING id', names.map((s) => s || null))).rows[0].id
         book = (await c.query(
           `INSERT INTO "MD_books" (book_set_id, isbn, title_en, title_th, title_jp, author_en, author_th, author_jp, publisher, volume_label, cover_url, publication_year, notes, publication_language, website_url, price_thb)
