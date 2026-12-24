@@ -509,8 +509,19 @@ export async function searchCardPrices(body) {
   return activeSearches.get(key)
 }
 
+// The flat shape the card draft and photo reader ask for; Gemini is held to it with a response schema.
+const draftKeys = [...Object.keys(cardFields).filter(key => key !== 'condition'), 'nameTh', 'nameEn', 'nameJp']
+const draftSchema = { type: 'OBJECT', properties: Object.fromEntries(draftKeys.map(key => [key, { type: 'STRING' }])) }
+const draftConfig = { responseMimeType: 'application/json', responseSchema: draftSchema, maxOutputTokens: 1200 }
+// Gemini is sometimes briefly unavailable (503): try once more before giving up
+const askTwice = (provider, parts, options) =>
+  askGemini(provider, parts, options).catch(error => error.status === 502 ? askGemini(provider, parts, options) : Promise.reject(error))
+
 function cardDraftResult(candidate) {
-  const result = candidateJson(candidate)
+  const raw = candidateJson(candidate)
+  // a model may still mirror the request and nest the answer as { card: {...}, names: {...} }: read both shapes
+  const nested = (key) => raw?.[key] && typeof raw[key] === 'object' && !Array.isArray(raw[key]) ? raw[key] : {}
+  const result = raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...raw, ...nested('card'), ...nested('names') } : null
   const card = Object.fromEntries(Object.entries(cardFields).map(([key, limit]) => [
     key, key === 'condition' ? '' : excerpt(result?.[key], limit),
   ]))
@@ -558,9 +569,7 @@ export async function draftCard(body) {
   ].join(' ')
   const official = card.game === 'One Piece' && /^OP\d{2}-\d{3}$/i.test(card.number)
     ? Promise.all([onePiecePrint(card.number, false), onePiecePrint(card.number, true)]) : Promise.resolve([null, null])
-  const generated = askGemini(photoProvider, [{ text: prompt }], {
-    generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 1200 },
-  }).then(cardDraftResult)
+  const generated = askTwice(photoProvider, [{ text: prompt }], { generationConfig: draftConfig }).then(cardDraftResult)
   const [[english, japanesePrint], outcome] = await Promise.all([official, generated.then(
     value => ({ value }), error => ({ error }),
   )])
@@ -592,9 +601,7 @@ export async function identifyCardPhoto(body) {
     'For game use exactly one of Pokémon, One Piece, Yu-Gi-Oh!, Cardfight!! Vanguard, Weiss Schwarz, Union Arena, Dragon Ball, Other. Identify it from the logo or printed information. Use an empty string if the game cannot be identified.',
     'Keep printed identifiers and use an empty string for anything unreadable. For One Piece a number like P-029 has a promo prefix, not a printed set code. Do not infer the condition or price.',
   ].join(' ')
-  const candidate = await askGemini(photoProvider, [{ text: prompt }, { inlineData: { mimeType: 'image/jpeg', data } }], {
-    generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 1200 },
-  })
+  const candidate = await askTwice(photoProvider, [{ text: prompt }, { inlineData: { mimeType: 'image/jpeg', data } }], { generationConfig: draftConfig })
   return { available: true, ...cardDraftResult(candidate) }
 }
 
