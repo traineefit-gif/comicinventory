@@ -13,12 +13,16 @@ export const booksBase = (filter = '') => `
            CASE WHEN bk.volume_label ~ '^[0-9]{1,9}$' THEN bk.volume_label::int END AS volume, bk.volume_label,
            bk.categories, bk.cover_url, bk.price_thb AS price, bk.cost_thb AS cost, bk.publication_year, bk.publication_language, bk.website_url, bk.notes,
            coalesce(nullif(bk.author_en, ''), nullif(bk.author_th, ''), nullif(bk.author_jp, ''), '') AS author,
-           (SELECT sum(i.quantity_on_hand)::int FROM "TD_book_inventory" i WHERE i.book_id = bk.id) AS quantity,
-           (SELECT l.id FROM "TD_book_inventory" i JOIN "MD_locations" l ON l.id = i.location_id WHERE i.book_id = bk.id
-             ORDER BY i.quantity_on_hand DESC NULLS LAST, i.id LIMIT 1) AS location_id,
-           (SELECT l.code FROM "TD_book_inventory" i JOIN "MD_locations" l ON l.id = i.location_id WHERE i.book_id = bk.id
-             ORDER BY i.quantity_on_hand DESC NULLS LAST, i.id LIMIT 1) AS location_code
+           inv.quantity, inv.location_id, inv.location_code
     FROM "MD_books" bk LEFT JOIN "MD_book_sets" bs ON bs.id = bk.book_set_id
+    -- stock per book in one pass over the inventory (not three subqueries per book): the total, and the shelf holding the most
+    LEFT JOIN (
+      SELECT i.book_id, sum(i.quantity_on_hand)::int AS quantity,
+             (array_agg(l.id ORDER BY i.quantity_on_hand DESC NULLS LAST, i.id) FILTER (WHERE l.id IS NOT NULL))[1] AS location_id,
+             (array_agg(l.code ORDER BY i.quantity_on_hand DESC NULLS LAST, i.id) FILTER (WHERE l.id IS NOT NULL))[1] AS location_code
+        FROM "TD_book_inventory" i LEFT JOIN "MD_locations" l ON l.id = i.location_id
+       GROUP BY i.book_id
+    ) inv ON inv.book_id = bk.id
     ${filter}
   ) b`
 export const BOOKS_BASE = booksBase()
