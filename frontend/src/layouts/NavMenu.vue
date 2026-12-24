@@ -21,7 +21,6 @@ const items = [
   { to: '/books', key: 'nav.books', icon: 'book', section: 'nav.catalog', children: stockActions('/books') },
   { to: '/book-series', key: 'nav.bookSeries', icon: 'layers' },
   { to: '/cards', key: 'nav.cards', icon: 'cards', section: 'nav.cardCatalog', children: stockActions('/cards') },
-  { to: '/card-sets', key: 'nav.cardSets', icon: 'layers' },
   { to: '/locations', key: 'nav.locations', icon: 'shelf', section: 'nav.inventory' },
   { to: '/shelving', key: 'mv.shelve', icon: 'shelf' },
   { to: '/stock-count', key: 'nav.count', icon: 'clipboard' },

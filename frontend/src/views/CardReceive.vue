@@ -3,7 +3,6 @@ import { MAX_QTY, useReceiptCart } from '@/composables/useReceiptCart.js'
 import { validPrice, validCover } from '@/utils/validation.js'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { api } from '@/api'
-import { useRoute } from 'vue-router'
 import { t } from '@/i18n'
 import { search } from '@/stores/search.js'
 import { useItemSearch } from '@/composables/useItemSearch.js'
@@ -37,7 +36,7 @@ const msg = reactive({ text: '', tone: 'ok' })
 const emptyCollection = () => ({ name_th: '', name_en: '', name_jp: '', category: '', set_name: '', set_code: '', card_number: '', rarity: '', language: '', hp: '', illustrator: '', photo: null,
   ean13: '', units_per: '', product_code: '' })
 // kind: single = one card (no cost kept), box = booster box, pack = booster pack (both found by EAN-13)
-const form = reactive({ kind: 'single', name: '', subtitle: '', cover_url: '', qty: 1, cost: 0, price: '', shelf: '', collection: emptyCollection(), assessment: null, card_set_id: '' })
+const form = reactive({ kind: 'single', name: '', subtitle: '', cover_url: '', qty: 1, cost: 0, price: '', shelf: '', collection: emptyCollection(), assessment: null })
 const EAN_RE = /^\d{13}$/
 const kindOf = (c) => c?.product_type ?? 'single'
 const isSingle = computed(() => (card.value ? kindOf(card.value) : form.kind) === 'single')
@@ -60,7 +59,7 @@ function pick(c) {
   const inCart = cart.value.find((i) => i.cardId === c.id)
   if (inCart) { inCart.qty = Math.min(MAX_QTY, inCart.qty + 1); return say(t('cd.inCart'), 'ok') }
   card.value = c; adding.value = false
-  Object.assign(form, { kind: kindOf(c), qty: 1, cost: '', price: c.price ?? '', shelf: c.location_id ?? '', collection: emptyCollection(), assessment: null, card_set_id: '' })
+  Object.assign(form, { kind: kindOf(c), qty: 1, cost: '', price: c.price ?? '', shelf: c.location_id ?? '', collection: emptyCollection(), assessment: null })
   nextTick(() => receiveForm.value?.focus())
 }
 // Start screen: an EAN-13 opens that box / pack to restock it, or a new-product form when the barcode is not registered yet.
@@ -181,8 +180,7 @@ function setKind(kind) {
 function resetDraft(kind = 'single') {
   card.value = null
   eanFilled = {}
-  Object.assign(form, { kind, name: '', subtitle: '', cover_url: '', qty: 1, cost: 0, price: '', shelf: '', collection: emptyCollection(), assessment: null, card_set_id: presetSet })
-  onCardSet()
+  Object.assign(form, { kind, name: '', subtitle: '', cover_url: '', qty: 1, cost: 0, price: '', shelf: '', collection: emptyCollection(), assessment: null })
 }
 const titleKey = value => value.trim().toLowerCase()
 const collectionIdentity = entry => [entry.product_type, entry.ean13, entry.product_code, entry.category, entry.set_name, entry.set_code, entry.card_number, entry.rarity, entry.language]
@@ -307,18 +305,6 @@ async function adoptPrice({ price, assessment }) {
 const close = () => { cancelAnalysis(); adding.value = false; resetDraft() }
 const stepQty = (d) => { form.qty = Math.min(MAX_QTY, Math.max(1, (+form.qty || 1) + d)) }
 
-// /cards/receive?set=ID (from the card sets page) preselects that set for new cards
-const presetSet = /^\d+$/.test(String(useRoute().query.set ?? '')) ? String(useRoute().query.set) : ''
-// /cards/receive?set=ID only: the form has no set picker (cards are grouped by set code); the preset set fills the game, set code and name
-const cardSets = ref([])
-const setLabel = (s) => (s ? [s.game, s.code, s.name].filter(Boolean).join(' · ') : '')
-function onCardSet() {
-  const s = cardSets.value.find((x) => String(x.id) === String(form.card_set_id))
-  if (!s) return
-  if (!form.collection.category) form.collection.category = s.game
-  if (!form.collection.set_code) form.collection.set_code = s.code
-  if (!form.collection.set_name && s.name) form.collection.set_name = s.name
-}
 
 function addToCart() {
   if (analysing.value || busy.value) return
@@ -348,7 +334,7 @@ function addToCart() {
     if (dup) Object.assign(dup, { ...base, qty: Math.min(MAX_QTY, dup.qty + qty) })
     else cart.value.unshift({ ...base, cardId: null, title, subtitle, cover_url: form.cover_url.trim() ||
       (collection.photo ? 'data:image/jpeg;base64,' + collection.photo : null), oldPrice: null, stock: 0,
-      isNew: true, setLabel: setLabel(cardSets.value.find((x) => String(x.id) === String(form.card_set_id))), nc: { title, subtitle, cover_url: form.cover_url.trim(), collection, card_set_id: form.card_set_id || null } })
+      isNew: true, nc: { title, subtitle, cover_url: form.cover_url.trim(), collection } })
   }
   say(t('cd.cartAdded', { name: title, n: qty }), 'ok')
   close()
@@ -385,8 +371,6 @@ onMounted(() => {
   ctrl = new AbortController()
   loadRecent()
   api.activeLocations(ctrl.signal).then((rows) => { locations.value = rows }).catch(() => {})
-  api.cardSetOptions(ctrl.signal).then((rows) => { cardSets.value = rows; if (presetSet && adding.value) onCardSet() }).catch(() => {})
-  if (presetSet) openNew('single')
 })
 onBeforeUnmount(() => { ctrl?.abort(); cancelAnalysis() })
 </script>
