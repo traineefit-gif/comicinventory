@@ -61,7 +61,7 @@
 | POST | `/cards/issue` | ระบุ card_id คืน `{card_id,issued,left}` |
 | GET | `/books/issues/recent` และ `/cards/issues/recent` | รายการเบิกล่าสุด `{items}` รับ limit สูงสุด 50 |
 | POST | `/books/:id/count` | `{quantity}` 0–99999 คืน `{before,after,book}` การนับครั้งแรกที่ไม่เคยมียอดจะไม่สร้างรายการเคลื่อนไหว ฟิลด์ `only_if_uncounted` ต้องเป็น boolean ส่ง `only_if_uncounted: true` เพื่อปฏิเสธด้วย 409 หากเล่มถูกนับไปแล้ว |
-| POST | `/books/shelve` | `{location_id,items:[{book_id,quantity}]}` ย้ายจากยอดยังไม่จัดชั้นไปยังชั้นปลายทางและบันทึก `shelve` ใน transaction เดียว คืน 201 พร้อม `{location_id,code,units}` หรือ 409 เมื่อชั้นไม่พร้อมหรือยอดไม่พอ |
+| POST | `/books/shelve` | `{location_id,items:[{book_id,quantity}]}` ย้ายจากยอดยังไม่จัดชั้นไปยังชั้นปลายทาง ถ้าส่ง `mode: "count"` พร้อม `expected_on_shelf` และ `expected_unassigned` ของแต่ละรายการ จะบันทึก `quantity` เป็นยอดที่นับได้ของ ISBN นั้นบนชั้น โดยใช้ยอดยังไม่จัดชั้นก่อนเมื่อยอดบนชั้นเพิ่มขึ้น แล้วบันทึกส่วนต่างในประวัติ ทั้งสองโหมดทำงานใน transaction เดียว คืน 201 พร้อม `{location_id,code,units}` หรือ 409 เมื่อชั้นไม่พร้อม ยอดไม่พอ หรือยอดที่ตรวจไว้เปลี่ยนไป |
 | PATCH | `/books/:id` | ส่งเฉพาะฟิลด์ที่เปลี่ยน เช่น title_en, title_th, title_jp, author_en, author_th, author_jp, publisher, volume_label, isbn, publication_year, notes, cover_url, price, quantity คืนข้อมูลเล่มล่าสุด หากไม่มีฟิลด์ที่แก้ได้จะตอบ 400 |
 | POST | `/locations` | ระบุ zone เป็น มังงะ หรือ การ์ดเกม พร้อม floor, shelf_no ช่วง 1–99 และ capacity, status ถ้ามี คำนวณ code อัตโนมัติ |
 | PATCH | `/locations/:id` | รับ capacity, floor หรือ status เป็น active หรือ inactive ค่า empty คำนวณจากสินค้าบนชั้น |

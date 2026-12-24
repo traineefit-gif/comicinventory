@@ -16,10 +16,12 @@ const ISBN_RE = /^([0-9]{13}|[0-9]{9}[0-9X])$/ // same rule as the books table
 
 export const router = Router()
 
-// Transfer already received copies from unassigned stock to one shelf.
+// Transfer unassigned copies or reconcile the counted quantities on one shelf.
 router.post('/shelve', async (req, res) => {
-  const { location_id, items } = req.body ?? {}
+  const { location_id, items, mode = 'transfer' } = req.body ?? {}
   const destination = toId(location_id)
+  if (mode !== 'transfer' && mode !== 'count') throw new HttpError(400, 'invalid shelving mode')
+  const count = mode === 'count'
   if (!Array.isArray(items) || !items.length || items.length > 200) {
     throw new HttpError(400, 'items required (1-200)')
   }
@@ -31,7 +33,11 @@ router.post('/shelve', async (req, res) => {
       throw new HttpError(400, 'invalid or duplicate item')
     }
     ids.add(id)
-    return { id, quantity }
+    const { expected_on_shelf, expected_unassigned } = item
+    if (count && ![expected_on_shelf, expected_unassigned].every(n => Number.isSafeInteger(n) && n >= 0)) {
+      throw new HttpError(400, 'invalid expected stock')
+    }
+    return { id, quantity, expected_on_shelf, expected_unassigned }
   })
   const result = await tx(async (c) => {
     // Take the same book locks as receive, issue and count. Lock in ID order.
@@ -42,20 +48,46 @@ router.post('/shelve', async (req, res) => {
       'SELECT id, code, status FROM "MD_locations" WHERE id = $1 FOR SHARE', [destination])).rows[0]
     if (!shelf || shelf.status !== 'active') throw new HttpError(409, 'shelf unavailable')
     let units = 0
-    for (const { id, quantity } of batch) {
-      const source = await c.query(
-        `UPDATE "TD_book_inventory" SET quantity_on_hand = quantity_on_hand - $2, updated_at = now()
-           WHERE book_id = $1 AND location_id IS NULL AND quantity_on_hand >= $2`, [id, quantity])
-      if (!source.rowCount) throw new HttpError(409, 'not enough unassigned stock')
-      await c.query(
+    for (const { id, quantity, expected_on_shelf, expected_unassigned } of batch) {
+      let moved = quantity
+      let adjustment = 0
+      if (count) {
+        const stock = (await c.query(
+          `SELECT location_id, coalesce(quantity_on_hand, 0) AS quantity FROM "TD_book_inventory"
+            WHERE book_id = $1 AND (location_id IS NULL OR location_id = $2) FOR UPDATE`, [id, destination])).rows
+        const onShelf = stock.find(row => row.location_id !== null)?.quantity ?? 0
+        const unassigned = stock.find(row => row.location_id === null)?.quantity ?? 0
+        if (onShelf !== expected_on_shelf || unassigned !== expected_unassigned) {
+          throw new HttpError(409, 'stock changed since scan')
+        }
+        const difference = quantity - onShelf
+        moved = Math.min(Math.max(difference, 0), unassigned)
+        adjustment = difference - moved
+      }
+      if (moved) {
+        const source = await c.query(
+          `UPDATE "TD_book_inventory" SET quantity_on_hand = quantity_on_hand - $2, updated_at = now()
+           WHERE book_id = $1 AND location_id IS NULL AND quantity_on_hand >= $2`, [id, moved])
+        if (!source.rowCount) throw new HttpError(409, 'not enough unassigned stock')
+      }
+      if (moved || adjustment) await c.query(
         `INSERT INTO "TD_book_inventory" (book_id, location_id, quantity_on_hand) VALUES ($1, $2, $3)
            ON CONFLICT ON CONSTRAINT book_inventory_book_location_unique
-           DO UPDATE SET quantity_on_hand = coalesce("TD_book_inventory".quantity_on_hand, 0) + EXCLUDED.quantity_on_hand, updated_at = now()`,
+           DO UPDATE SET quantity_on_hand = ${count ? 'EXCLUDED.quantity_on_hand' : 'coalesce("TD_book_inventory".quantity_on_hand, 0) + EXCLUDED.quantity_on_hand'}, updated_at = now()`,
         [id, destination, quantity])
-      await c.query(
+      if (moved) await c.query(
         `INSERT INTO "TD_stock_movements" (activity, book_id, quantity, to_location_id, note, operator)
            VALUES ('shelve', $1, $2, $3, $4, $5)`,
-        [id, quantity, destination, shelf.code, req.user.name])
+        [id, moved, destination, shelf.code, req.user.name])
+      if (adjustment) {
+        const note = `ปรับยอดจากการนับหนังสือบนชั้น ${shelf.code}`
+        await c.query(
+          `INSERT INTO "TD_stock_movements" (activity, book_id, quantity, from_location_id, to_location_id, purpose, note, operator)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          adjustment > 0
+            ? ['receive', id, adjustment, null, destination, null, note, req.user.name]
+            : ['issue', id, -adjustment, destination, null, 'other', note, req.user.name])
+      }
       units += quantity
     }
     return { location_id: shelf.id, code: shelf.code, units }

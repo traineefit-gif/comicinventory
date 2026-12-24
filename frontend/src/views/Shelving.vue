@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { api } from '@/api'
 import CameraScanner from '@/components/CameraScanner.vue'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import Cover from '@/components/Cover.vue'
 import Icon from '@/components/Icon.vue'
 import PageBanner from '@/components/PageBanner.vue'
@@ -29,6 +30,7 @@ const camera = ref('')
 const loading = ref(true)
 const lookup = ref(false)
 const saving = ref(false)
+const confirmCount = ref(false)
 const shelfLocked = computed(() => !!rows.value.length || lookup.value || saving.value)
 const error = ref(null)
 const lastScanned = ref(null)
@@ -37,7 +39,8 @@ const success = ref(null)
 const ctrl = new AbortController()
 const { found, state, reset } = useItemSearch('books')
 const valid = computed(() => rows.value.length && rows.value.every(row =>
-  Number.isInteger(row.quantity) && row.quantity >= 1 && row.quantity <= Math.min(row.available, 9999)))
+  Number.isInteger(row.quantity) && row.quantity >= 1 && row.quantity <= 9999))
+const canTransfer = computed(() => rows.value.every(row => row.quantity <= row.available))
 
 async function loadShelves() {
   loading.value = true
@@ -85,29 +88,18 @@ async function resolveBook(key) {
     const { book, shelves: stock } = await api.bookShelves(key, ctrl.signal)
     if (ctrl.signal.aborted) return {}
     const available = stock.find(shelf => shelf.location_id === null)?.quantity ?? 0
+    const onShelf = stock.find(shelf => String(shelf.location_id) === shelfId.value)?.quantity ?? 0
     const row = rows.value.find(row => row.book.id === book.id)
-    if (row) row.available = available
-    if (!available) {
-      const assigned = stock.filter(shelf => shelf.location_id !== null)
-      if (assigned.length) {
-        return {
-          message: 'sh.alreadyShelved',
-          params: { shelves: assigned.map(shelf => t('sh.atShelf', { code: shelf.code, n: shelf.quantity })).join(', ') },
-          info: true,
-        }
-      }
-      if (book.quantity === null) return { message: 'sh.uncounted' }
-      return { message: 'sh.noStock' }
-    }
     if (row) {
+      row.available = available
+      row.onShelf = onShelf
       const quantity = Number(row.quantity) || 0
-      if (quantity >= available) return { message: 'sh.allQueued', params: { n: available }, info: true }
       if (quantity >= 9999) return { message: 'sh.copyLimit' }
       row.quantity = quantity + 1
       return { row }
     }
     if (rows.value.length >= 200) return { message: 'sh.batchLimit' }
-    rows.value.push({ book, available, quantity: 1 })
+    rows.value.push({ book, available, onShelf, quantity: 1 })
     return { row: rows.value.at(-1) }
   } catch (e) {
     return { message: e.status === 404 ? 'sh.bookMissing' : 'state.errorBody' }
@@ -124,10 +116,10 @@ async function addBook(key, scanned = false) {
     while (bookQueue.length && !ctrl.signal.aborted) {
       const entry = bookQueue.shift()
       if (!entry.scanned) error.value = null
-      const { row, ...feedback } = await resolveBook(entry.key)
+      const { row, message } = await resolveBook(entry.key)
       if (ctrl.signal.aborted) return
-      if (feedback.message) {
-        error.value = { ...feedback, isbn: entry.scanned ? entry.key : null }
+      if (message) {
+        error.value = { message, isbn: entry.scanned ? entry.key : null }
       } else if (entry.scanned) {
         lastScanned.value = row
         if (error.value?.isbn === entry.key) error.value = null
@@ -167,15 +159,21 @@ function onDetect(code) {
   }
 }
 
-async function submit() {
+async function submit(mode) {
   if (!destination.value || !valid.value || saving.value || lookup.value) return
+  const counted = mode === 'count'
+  if (!counted && !canTransfer.value) return
   saving.value = true
   error.value = null
   try {
-    success.value = await api.shelveBooks({
+    const result = await api.shelveBooks({
       location_id: destination.value.id,
-      items: rows.value.map(({ book, quantity }) => ({ book_id: book.id, quantity })),
+      mode,
+      items: rows.value.map(({ book, quantity, available, onShelf }) => counted
+        ? { book_id: book.id, quantity, expected_on_shelf: onShelf, expected_unassigned: available }
+        : { book_id: book.id, quantity }),
     })
+    success.value = { ...result, counted }
     rows.value = []
     reset()
   } catch (e) {
@@ -249,10 +247,10 @@ async function submit() {
     </section>
   </div>
 
-  <p v-if="error && camera !== 'book'" :role="error.info ? 'status' : 'alert'" class="rounded-xl p-3" :class="error.info ? 'bg-secondary text-ink' : 'bg-danger-soft text-danger'">
-    <span v-if="error.isbn" class="font-semibold">ISBN {{ error.isbn }} · </span>{{ t(error.message, error.params) }}
+  <p v-if="error && camera !== 'book'" role="alert" class="rounded-xl bg-danger-soft p-3 text-danger">
+    <span v-if="error.isbn" class="font-semibold">ISBN {{ error.isbn }} · </span>{{ t(error.message) }}
   </p>
-  <p v-if="success" role="status" class="rounded-xl bg-success/15 p-3 text-success">{{ t('sh.done', { units: success.units, code: success.code }) }}</p>
+  <p v-if="success" role="status" class="rounded-xl bg-success/15 p-3 text-success">{{ t(success.counted ? 'sh.countDone' : 'sh.done', { units: success.units, code: success.code }) }}</p>
 
   <section class="card space-y-4 p-4 sm:p-5">
     <h2 class="text-lg font-bold">{{ t('sh.pending') }}</h2>
@@ -262,17 +260,23 @@ async function submit() {
         <Cover :src="row.book.cover_url" :title="localized(row.book, 'title')" :volume="row.book.volume" class="h-14 w-10 shrink-0 rounded" />
         <div class="min-w-0 flex-1">
           <p class="break-words font-semibold">{{ localized(row.book, 'title') }}<span v-if="row.book.volume_label"> · {{ row.book.volume_label }}</span></p>
-          <p class="text-xs text-ink/70">{{ t('sh.available', { n: row.available }) }}</p>
+          <p class="text-xs text-ink/70">{{ t('sh.onShelf', { n: row.onShelf }) }} · {{ t('sh.available', { n: row.available }) }}</p>
         </div>
-        <input v-model.number="row.quantity" :aria-label="t('detail.quantity') + ' ' + localized(row.book, 'title')" :disabled="saving || lookup" type="number" min="1" :max="Math.min(row.available, 9999)" step="1" class="h-10 w-20 rounded-xl border border-line bg-surface px-2">
+        <input v-model.number="row.quantity" :aria-label="t('detail.quantity') + ' ' + localized(row.book, 'title')" :disabled="saving || lookup" type="number" min="1" max="9999" step="1" class="h-10 w-20 rounded-xl border border-line bg-surface px-2">
         <button type="button" class="btn" :disabled="saving || lookup" :aria-label="t('sh.remove') + ' ' + localized(row.book, 'title')" @click="rows = rows.filter(item => item !== row)"><Icon name="x" :size="16" /></button>
       </li>
     </ul>
     <div v-if="rows.length" class="flex flex-wrap items-center justify-between gap-2">
       <p class="font-semibold">{{ t('sh.total', { n: units }) }}</p>
-      <button class="btn btn-primary" :disabled="!valid || saving || lookup" @click="submit">{{ t(saving ? 'state.loading' : 'sh.confirm') }}</button>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" class="btn btn-primary" :disabled="!valid || !canTransfer || saving || lookup" @click="submit('transfer')">{{ t('sh.confirm') }}</button>
+        <button type="button" class="btn" :class="{ 'btn-primary': !canTransfer }" :disabled="!valid || saving || lookup" @click="confirmCount = true">{{ t('sh.confirmCount') }}</button>
+      </div>
     </div>
+    <p v-if="rows.length && !canTransfer" class="text-sm text-ink/70">{{ t('sh.countHint') }}</p>
   </section>
+  <ConfirmDialog v-if="confirmCount" tone="primary" :title="t('sh.confirmCount')" :body="t('sh.confirmCountBody', { code: destination.code })"
+    :confirm-label="t('sh.confirmCount')" :on-confirm="() => submit('count')" @close="confirmCount = false" />
   <CameraScanner v-if="camera" :key="camera" :mode="camera" :continuous="camera === 'book'" @detect="onDetect" @close="camera = ''">
     <div v-if="camera === 'book'" class="space-y-2 border-t border-line pt-3">
       <p class="text-sm text-ink/70">{{ t('sh.continuousHint') }}</p>
@@ -287,8 +291,8 @@ async function submit() {
           <span class="shrink-0 font-bold tabular-nums">{{ t('sh.total', { n: lastScanned.quantity }) }}</span>
         </div>
       </div>
-      <p v-if="error" :role="error.info ? 'status' : 'alert'" class="text-sm" :class="error.info ? 'text-ink' : 'text-danger'">
-        <span v-if="error.isbn" class="font-semibold">ISBN {{ error.isbn }} · </span>{{ t(error.message, error.params) }}
+      <p v-if="error" role="alert" class="text-sm text-danger">
+        <span v-if="error.isbn" class="font-semibold">ISBN {{ error.isbn }} · </span>{{ t(error.message) }}
       </p>
       <button type="button" class="btn btn-primary w-full max-sm:min-h-12" @click="camera = ''">{{ t('sh.reviewScans') }}</button>
     </div>
