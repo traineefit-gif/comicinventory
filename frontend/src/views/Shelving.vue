@@ -86,12 +86,24 @@ async function resolveBook(key) {
     if (ctrl.signal.aborted) return {}
     const available = stock.find(shelf => shelf.location_id === null)?.quantity ?? 0
     const row = rows.value.find(row => row.book.id === book.id)
-    if (!available || (row && (Number(row.quantity) || 0) >= Math.min(9999, available))) {
+    if (row) row.available = available
+    if (!available) {
+      const assigned = stock.filter(shelf => shelf.location_id !== null)
+      if (assigned.length) {
+        return {
+          message: 'sh.alreadyShelved',
+          params: { shelves: assigned.map(shelf => t('sh.atShelf', { code: shelf.code, n: shelf.quantity })).join(', ') },
+          info: true,
+        }
+      }
+      if (book.quantity === null) return { message: 'sh.uncounted' }
       return { message: 'sh.noStock' }
     }
     if (row) {
-      row.available = available
-      row.quantity = (Number(row.quantity) || 0) + 1
+      const quantity = Number(row.quantity) || 0
+      if (quantity >= available) return { message: 'sh.allQueued', params: { n: available }, info: true }
+      if (quantity >= 9999) return { message: 'sh.copyLimit' }
+      row.quantity = quantity + 1
       return { row }
     }
     if (rows.value.length >= 200) return { message: 'sh.batchLimit' }
@@ -112,10 +124,10 @@ async function addBook(key, scanned = false) {
     while (bookQueue.length && !ctrl.signal.aborted) {
       const entry = bookQueue.shift()
       if (!entry.scanned) error.value = null
-      const { row, message } = await resolveBook(entry.key)
+      const { row, ...feedback } = await resolveBook(entry.key)
       if (ctrl.signal.aborted) return
-      if (message) {
-        error.value = { message, isbn: entry.scanned ? entry.key : null }
+      if (feedback.message) {
+        error.value = { ...feedback, isbn: entry.scanned ? entry.key : null }
       } else if (entry.scanned) {
         lastScanned.value = row
         if (error.value?.isbn === entry.key) error.value = null
@@ -237,8 +249,8 @@ async function submit() {
     </section>
   </div>
 
-  <p v-if="error && camera !== 'book'" role="alert" class="rounded-xl bg-danger-soft p-3 text-danger">
-    <span v-if="error.isbn" class="font-semibold">ISBN {{ error.isbn }} · </span>{{ t(error.message) }}
+  <p v-if="error && camera !== 'book'" :role="error.info ? 'status' : 'alert'" class="rounded-xl p-3" :class="error.info ? 'bg-secondary text-ink' : 'bg-danger-soft text-danger'">
+    <span v-if="error.isbn" class="font-semibold">ISBN {{ error.isbn }} · </span>{{ t(error.message, error.params) }}
   </p>
   <p v-if="success" role="status" class="rounded-xl bg-success/15 p-3 text-success">{{ t('sh.done', { units: success.units, code: success.code }) }}</p>
 
@@ -275,8 +287,8 @@ async function submit() {
           <span class="shrink-0 font-bold tabular-nums">{{ t('sh.total', { n: lastScanned.quantity }) }}</span>
         </div>
       </div>
-      <p v-if="error" role="alert" class="text-sm text-danger">
-        <span v-if="error.isbn" class="font-semibold">ISBN {{ error.isbn }} · </span>{{ t(error.message) }}
+      <p v-if="error" :role="error.info ? 'status' : 'alert'" class="text-sm" :class="error.info ? 'text-ink' : 'text-danger'">
+        <span v-if="error.isbn" class="font-semibold">ISBN {{ error.isbn }} · </span>{{ t(error.message, error.params) }}
       </p>
       <button type="button" class="btn btn-primary w-full max-sm:min-h-12" @click="camera = ''">{{ t('sh.reviewScans') }}</button>
     </div>
