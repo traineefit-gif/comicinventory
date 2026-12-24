@@ -18,7 +18,7 @@ const stockActions = (base) => [
 ]
 const items = [
   { to: '/', key: 'nav.home', icon: 'home' },
-  { to: '/books', key: 'nav.books', icon: 'book', section: 'nav.catalog', children: stockActions('/books') },
+  { to: '/books', key: 'nav.books', icon: 'book', section: 'nav.catalog', children: [...stockActions('/books'), { to: '/books/prices', key: 'nav.prices', icon: 'money' }] },
   { to: '/book-series', key: 'nav.bookSeries', icon: 'layers' },
   { to: '/cards', key: 'nav.cards', icon: 'cards', section: 'nav.cardCatalog', children: stockActions('/cards') },
   { to: '/locations', key: 'nav.locations', icon: 'shelf', section: 'nav.inventory' },

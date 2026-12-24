@@ -174,6 +174,74 @@ router.get('/series/catalog/:id/books', async (req, res) => {
   res.json({ items: list.rows, total: count.rows[0].total })
 })
 
+// ---- bulk pricing: books by series, the ones without a price first (see frontend views/BookPrices.vue) ----
+const SERIES_TITLE = "coalesce(nullif(btrim(s.title_en), ''), nullif(btrim(s.title_th), ''), nullif(btrim(s.title_jp), ''))"
+router.get('/pricing', async (req, res) => {
+  const { limit, offset } = paging(req.query, 50, 100)
+  const term = String(req.query.search ?? '').trim().slice(0, 100)
+  const params = []
+  const where = []
+  if (term) {
+    params.push(likeOf(term))
+    where.push(`(b.title_th ILIKE $1 OR b.title_en ILIKE $1 OR b.title_jp ILIKE $1 OR b.isbn ILIKE $1
+      OR s.title_th ILIKE $1 OR s.title_en ILIKE $1 OR s.title_jp ILIKE $1)`)
+  }
+  const missing = req.query.missing !== '0'
+  const from = `FROM "MD_books" b LEFT JOIN "MD_book_sets" s ON s.id = b.book_set_id`
+  const w = (extra) => { const all = [...where, ...extra]; return all.length ? 'WHERE ' + all.join(' AND ') : '' }
+  const [counts, list] = await Promise.all([
+    query(`SELECT count(*) FILTER (WHERE b.price_thb IS NULL)::int AS missing, count(*)::int AS "all" ${from} ${w([])}`, params),
+    query(`SELECT b.id, b.isbn, b.cover_url, b.volume_label, b.price_thb AS price, b.cost_thb AS cost,
+        b.title_th, b.title_en, b.title_jp, b.book_set_id AS series_id, s.title_th AS series_th, s.title_en AS series_en, s.title_jp AS series_jp,
+        (SELECT count(*)::int FROM "MD_books" x WHERE x.book_set_id = b.book_set_id) AS series_books,
+        (SELECT count(*)::int FROM "MD_books" x WHERE x.book_set_id = b.book_set_id AND x.price_thb IS NULL) AS series_missing
+      ${from} ${w(missing ? ['b.price_thb IS NULL'] : [])}
+      ORDER BY ${SERIES_TITLE} NULLS LAST, s.id NULLS LAST,
+        CASE WHEN b.volume_label ~ '^[0-9]{1,9}$' THEN b.volume_label::int END NULLS LAST, b.volume_label NULLS LAST, b.id
+      LIMIT ${limit} OFFSET ${offset}`, params),
+  ])
+  const c = counts.rows[0]
+  res.json({ items: list.rows, total: missing ? c.missing : c.all, counts: c })
+})
+
+// Many selling prices at once: [{ id, price }]. Each change is a price history row, as with a single edit.
+router.post('/prices', async (req, res) => {
+  const items = req.body?.items
+  if (!Array.isArray(items) || !items.length || items.length > 200) throw new HttpError(400, 'items must be 1-200 prices')
+  const wanted = new Map()
+  for (const it of items) wanted.set(toId(it?.id), money(it?.price, 9999999))
+  const updated = await tx(async (c) => {
+    const rows = (await c.query('SELECT id, price_thb FROM "MD_books" WHERE id = ANY($1::bigint[]) ORDER BY id FOR UPDATE', [[...wanted.keys()]])).rows
+    if (rows.length !== wanted.size) throw new HttpError(404, 'book not found')
+    let n = 0
+    for (const r of rows) {
+      const price = wanted.get(Number(r.id))
+      if (r.price_thb === price) continue
+      await c.query('INSERT INTO "TD_price_history" (book_id, old_price, new_price) VALUES ($1, $2, $3)', [r.id, r.price_thb, price])
+      await c.query('UPDATE "MD_books" SET price_thb = $1 WHERE id = $2', [price, r.id])
+      n++
+    }
+    return n
+  })
+  res.json({ updated })
+})
+
+// One price for a whole series: by default only the volumes that have no price yet.
+router.post('/prices/series', async (req, res) => {
+  const seriesId = toId(req.body?.series_id)
+  const price = money(req.body?.price, 9999999)
+  const onlyMissing = req.body?.only_missing !== false
+  const updated = await tx(async (c) => {
+    if (!(await c.query('SELECT 1 FROM "MD_book_sets" WHERE id = $1', [seriesId])).rowCount) throw new HttpError(404, 'series not found')
+    const r = await c.query(`WITH t AS (
+        SELECT id, price_thb FROM "MD_books" WHERE book_set_id = $1 AND ${onlyMissing ? 'price_thb IS NULL' : 'price_thb IS DISTINCT FROM $2'} FOR UPDATE
+      ), h AS (INSERT INTO "TD_price_history" (book_id, old_price, new_price) SELECT id, price_thb, $2 FROM t)
+      UPDATE "MD_books" b SET price_thb = $2 FROM t WHERE b.id = t.id`, [seriesId, price])
+    return r.rowCount
+  })
+  res.json({ updated })
+})
+
 // ---- receiving: confirm a batch (one transaction) ----
 router.post('/receive', async (req, res) => {
   const clean = receiptItems(req.body, 'book', (it) => {

@@ -68,6 +68,9 @@
 | DELETE | `/books/:id`, `/cards/:id`, `/locations/:id` | 204 เมื่อลบสำเร็จ หนังสือและการ์ดลบประวัติที่เกี่ยวข้องด้วย ชั้นที่ยังมีการอ้างอิงจะตอบ 409 |
 | GET | `/stock-movements/summary?days=30` | จำนวนรายการ total, received, issued และร้อยละที่เปลี่ยนจากช่วงก่อนหน้า |
 | GET | `/stock-movements` | กรองด้วย search, days, from, to, item_type, category, activity และ issue_channel พร้อม pagination limit สูงสุด 1000 คืน `{items,total,categories}` วันที่รูปแบบ YYYY-MM-DD มีลำดับก่อน days ช่องทางรับ `shopee`, `facebook` หรือ `none` และเลือกเฉพาะรายการเบิกออก |
+| GET | `/books/pricing` | หนังสือเรียงตามซีรีส์และเล่ม สำหรับหน้าตั้งราคา `missing=1` (ค่าเริ่ม) เฉพาะเล่มที่ยังไม่มีราคา `missing=0` ทั้งหมด ค้นด้วย search (ชื่อเรื่อง ชื่อซีรีส์ ISBN) limit สูงสุด 100 คืน `{items,total,counts:{missing,all}}` แต่ละเล่มมี series_* และ series_books / series_missing |
+| POST | `/books/prices` | ตั้งราคาขายหลายเล่ม `{items:[{id,price}]}` 1–200 รายการในธุรกรรมเดียว ราคาที่เปลี่ยนบันทึกลง TD_price_history คืน `{updated}` 404 ถ้ามี id ที่ไม่มีอยู่ |
+| POST | `/books/prices/series` | ราคาเดียวทั้งซีรีส์ `{series_id, price, only_missing}` ค่าเริ่ม only_missing=true เปลี่ยนเฉพาะเล่มที่ยังไม่มีราคา บันทึกประวัติราคาทุกเล่ม คืน `{updated}` |
 | GET | `/deletions` | บันทึกการลบหนังสือ/การ์ด ใหม่สุดก่อน กรองด้วย item_type (`book` หรือ `card`) และ search (ชื่อ, ISBN/EAN, ผู้ลบ) พร้อม pagination limit สูงสุด 100 คืน `{items,total}` แถวถูกเขียนในธุรกรรมเดียวกับการลบ และเก็บสำเนาข้อมูลกับประวัติที่ถูกลบไว้ด้วย แต่ละแถวมี `restored_by`, `restored_at` และ `full_restore` (true เมื่อเก็บประวัติไว้ครบ) |
 | POST | `/deletions/:id/restore` | กู้คืนหนังสือหรือการ์ดที่ถูกลบ พร้อมคงเหลือ ชั้นวาง ใบรับเข้า ประวัติราคา และการเคลื่อนไหวเดิม (id เดิม) ชั้นวาง/ใบรับเข้า/ซีรีส์ที่ถูกลบไปแล้วจะถูกตั้งเป็นว่าง พนักงานทุกคนกู้ได้ คืน `{id,type,rows}` 409 `already restored` เมื่อกู้ไปแล้ว หรือ `code taken` เมื่อ ISBN/EAN ซ้ำกับรายการที่มีอยู่ ต้องรัน migration 014 ก่อน |
 

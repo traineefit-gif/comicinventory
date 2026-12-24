@@ -4,6 +4,7 @@ export const routes = [
   { path: '/', component: () => import('@/views/Dashboard.vue') },
   { path: '/books', component: () => import('@/views/Collection.vue'), props: { kind: 'books' } },
   { path: '/book-series', component: () => import('@/views/BookSeries.vue') },
+  { path: '/books/prices', component: () => import('@/views/BookPrices.vue') },
   { path: '/cards', component: () => import('@/views/Collection.vue'), props: { kind: 'cards' } },
   { path: '/cards/prices', component: () => import('@/views/CardPrices.vue') },
   { path: '/books/receive', component: () => import('@/views/Receive.vue') },
