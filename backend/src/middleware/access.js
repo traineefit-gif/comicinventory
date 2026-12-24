@@ -215,5 +215,7 @@ export async function installAccess(app) {
   // ISBN lookup runs for every scan on the receive page and only reaches the AI for books not in stock yet,
   // so it counts per staff member only, not against the shop-wide AI cap.
   app.use('/api/books/lookup', limiter(60, 'book-lookup', 'user'))
+  // cover prices call openBD once per page of the pricing list
+  app.use('/api/books/cover-prices', limiter(60, 'cover-prices', 'user'))
   return () => sessions?.close()
 }

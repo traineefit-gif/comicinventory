@@ -11,6 +11,7 @@ import { sameSeries } from '../lib/series-match.js'
 import { logDeletion } from '../lib/deletion-log.js'
 import { archiveItem } from '../lib/item-archive.js'
 import { isbnChecksumOk } from '../lib/isbn.js'
+import { coverPrices } from '../lib/list-price.js'
 
 const ISBN_RE = /^([0-9]{13}|[0-9]{9}[0-9X])$/ // same rule as the books table
 
@@ -202,6 +203,17 @@ router.get('/pricing', async (req, res) => {
   ])
   const c = counts.rows[0]
   res.json({ items: list.rows, total: missing ? c.missing : c.all, counts: c })
+})
+
+// Japanese cover prices (yen) for books on the pricing page, by book id: a hint for the price, never saved.
+router.get('/cover-prices', async (req, res) => {
+  const ids = [...new Set(String(req.query.ids ?? '').split(',').filter(Boolean).map(toId))]
+  if (!ids.length || ids.length > 100) throw new HttpError(400, 'ids must be 1-100 book ids')
+  const { rows } = await query('SELECT id, isbn FROM "MD_books" WHERE id = ANY($1::bigint[])', [ids])
+  const yen = await coverPrices(rows.map((r) => r.isbn))
+  const prices = {}
+  for (const r of rows) if (yen.get(r.isbn) != null) prices[r.id] = yen.get(r.isbn)
+  res.json({ prices })
 })
 
 // Many selling prices at once: [{ id, price }]. Each change is a price history row, as with a single edit.

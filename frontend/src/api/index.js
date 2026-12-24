@@ -58,6 +58,7 @@ export const api = {
   bookPricing: (params, signal) => request('/books/pricing?' + new URLSearchParams(params), { signal }),
   saveBookPrices: (items) => request('/books/prices', { method: 'POST', body: JSON.stringify({ items }) }),
   setSeriesPrice: (body) => request('/books/prices/series', { method: 'POST', body: JSON.stringify(body) }),
+  coverPrices: (ids, signal) => request('/books/cover-prices?ids=' + ids.join(','), { signal }),
   deletions: (params, signal) => request('/deletions?' + new URLSearchParams(params), { signal }),
   restoreDeletion: (id) => request('/deletions/' + encodeURIComponent(id) + '/restore', { method: 'POST' }),
   movementsFinance: (params, signal) => request('/stock-movements/finance?' + new URLSearchParams(params), { signal }),

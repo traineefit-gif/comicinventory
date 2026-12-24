@@ -1,11 +1,12 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { api } from '@/api'
 import { t } from '@/i18n'
 import { baht, num } from '@/utils/format.js'
 import { localized } from '@/utils/lang.js'
 import { validPrice } from '@/utils/validation.js'
+import { preference, setPreference } from '@/utils/preferences.js'
 import { useLoader } from '@/composables/useLoader.js'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import Cover from '@/components/Cover.vue'
@@ -80,6 +81,42 @@ async function saveAll() {
     say(t('form.saveError'), 'err')
   } finally { saving.value = false }
 }
+// ---- suggested price from the Japanese cover price (openBD, yen before tax): cover × rate, rounded up ----
+const STEPS = [1, 5, 10]
+const saved = (() => { try { return JSON.parse(preference('pr.formula') ?? 'null') } catch { return null } })()
+const formula = reactive({ rate: String(saved?.rate ?? 0.3), step: STEPS.includes(saved?.step) ? saved.step : 5 })
+const rateOk = computed(() => /^\d{1,2}(\.\d{1,3})?$/.test(formula.rate.trim()) && Number(formula.rate) > 0)
+watch(formula, () => { if (rateOk.value) setPreference('pr.formula', JSON.stringify({ rate: Number(formula.rate), step: formula.step })) })
+const yen = reactive({})
+let coverCtrl
+watch(items, async (list) => {
+  coverCtrl?.abort()
+  const ids = list.filter((b) => !(b.id in yen)).map((b) => b.id)
+  if (!ids.length) return
+  coverCtrl = new AbortController()
+  try {
+    const { prices } = await api.coverPrices(ids, coverCtrl.signal)
+    for (const id of ids) yen[id] = prices[id] ?? null
+  } catch { /* no suggestions this time */ }
+})
+const suggest = (b) => {
+  const y = yen[b.id]
+  if (y == null || !rateOk.value) return null
+  return Math.ceil((y * Number(formula.rate)) / formula.step - 1e-9) * formula.step
+}
+const useSuggestion = (b) => { edits[b.id] = String(suggest(b)) }
+// fill every book on this page that has no price and nothing typed yet
+function fillPage() {
+  let n = 0
+  for (const b of items.value) {
+    if (b.price != null || String(edits[b.id] ?? '').trim() || suggest(b) == null) continue
+    useSuggestion(b)
+    n++
+  }
+  say(n ? t('pr.filled', { n: num(n) }) : t('pr.nothingToFill'), n ? 'ok' : 'err')
+}
+const canFill = computed(() => items.value.some((b) => b.price == null && suggest(b) != null && !String(edits[b.id] ?? '').trim()))
+
 function discard() { for (const k of Object.keys(edits)) delete edits[k]; say('') }
 
 // ---- one price for a whole series ----
@@ -122,6 +159,19 @@ nextTick(() => document.querySelector('[data-price-search]')?.focus())
     </label>
   </div>
 
+  <div class="card flex flex-wrap items-center gap-x-2 gap-y-2 p-3 text-sm">
+    <label for="pr-rate" class="font-medium">{{ t('pr.formula') }}</label>
+    <input id="pr-rate" v-model="formula.rate" type="text" inputmode="decimal" maxlength="6" :aria-invalid="!rateOk"
+      class="h-9 w-20 rounded-lg border bg-surface px-2.5 text-right tabular-nums focus:outline-none focus:ring-2"
+      :class="rateOk ? 'border-line focus:border-primary focus:ring-primary/30' : 'border-danger focus:ring-danger/30'">
+    <label for="pr-step">{{ t('pr.roundUp') }}</label>
+    <select id="pr-step" v-model.number="formula.step" class="h-9 rounded-lg border border-line bg-surface px-2 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30">
+      <option v-for="s in STEPS" :key="s" :value="s">{{ t('pr.stepBaht', { n: s }) }}</option>
+    </select>
+    <button type="button" class="btn min-h-9 px-3 text-xs sm:ml-auto" :disabled="!canFill" @click="fillPage">{{ t('pr.fillPage') }}</button>
+    <p class="w-full text-xs text-ink/60">{{ t('pr.formulaNote') }}</p>
+  </div>
+
   <p v-if="message.text" role="status" class="rounded-xl px-4 py-3 text-sm font-medium" :class="message.tone === 'err' ? 'bg-danger-soft text-danger' : 'bg-success/10 text-success'">{{ message.text }}</p>
 
   <div v-if="list.status.value === 'loading' && !items.length" role="status" :aria-label="t('state.loading')" class="card space-y-3 p-4"><div v-for="n in 8" :key="n" class="skeleton h-12"></div></div>
@@ -130,11 +180,12 @@ nextTick(() => document.querySelector('[data-price-search]')?.focus())
   <StateBox v-else-if="!items.length" icon="check" :title="t('pr.doneTitle')" :body="t('pr.doneBody')" />
   <template v-else>
     <div class="card overflow-x-auto" :class="list.status.value === 'loading' && 'opacity-60'">
-      <table class="w-full min-w-[40rem] text-sm">
+      <table class="w-full min-w-[48rem] text-sm">
         <thead class="border-b border-line text-left text-xs font-semibold uppercase tracking-wide text-ink/60">
           <tr>
             <th class="px-4 py-3">{{ t('pr.book') }}</th>
             <th class="px-4 py-3">ISBN</th>
+            <th class="px-4 py-3 text-right">{{ t('pr.cover') }}</th>
             <th class="px-4 py-3 text-right">{{ t('pr.current') }}</th>
             <th class="w-40 px-4 py-3">{{ t('pr.new') }}</th>
           </tr>
@@ -142,7 +193,7 @@ nextTick(() => document.querySelector('[data-price-search]')?.focus())
         <tbody>
           <template v-for="r in rows" :key="r.key">
             <tr v-if="r.head" class="border-t-2 border-line bg-secondary/30">
-              <td colspan="4" class="px-4 py-2.5">
+              <td colspan="5" class="px-4 py-2.5">
                 <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
                   <p class="min-w-0 flex-1">
                     <strong class="font-semibold">{{ seriesName(r.b) || '–' }}</strong>
@@ -166,10 +217,18 @@ nextTick(() => document.querySelector('[data-price-search]')?.focus())
                 </div>
               </td>
               <td class="whitespace-nowrap px-4 py-2 tabular-nums text-ink/70">{{ r.b.isbn }}</td>
+              <td class="whitespace-nowrap px-4 py-2 text-right tabular-nums">
+                <template v-if="yen[r.b.id] != null">
+                  <span class="text-ink/60">¥{{ num(yen[r.b.id]) }}</span>
+                  <button v-if="suggest(r.b) != null" type="button" class="ml-2 rounded-md px-1.5 py-0.5 font-semibold text-primary hover:bg-primary/10"
+                    :aria-label="t('pr.useSuggestion', { price: baht(suggest(r.b)), name: bookName(r.b) })" @click="useSuggestion(r.b)">→ {{ baht(suggest(r.b)) }}</button>
+                </template>
+                <span v-else class="text-ink/40">{{ r.b.id in yen ? '–' : '' }}</span>
+              </td>
               <td class="whitespace-nowrap px-4 py-2 text-right tabular-nums" :class="r.b.price == null && 'text-ink/50'">{{ r.b.price == null ? '–' : baht(r.b.price) }}</td>
               <td class="px-4 py-2">
                 <label class="sr-only" :for="'p' + r.b.id">{{ t('pr.new') }} {{ bookName(r.b) }}</label>
-                <input :id="'p' + r.b.id" v-model="edits[r.b.id]" data-price-input type="text" inputmode="decimal" autocomplete="off"
+                <input :id="'p' + r.b.id" v-model="edits[r.b.id]" data-price-input type="text" inputmode="decimal" autocomplete="off" :placeholder="suggest(r.b) == null ? '' : String(suggest(r.b))"
                   class="h-9 w-full rounded-lg border bg-surface px-2.5 text-right tabular-nums focus:outline-none focus:ring-2"
                   :class="invalid(edits[r.b.id]) ? 'border-danger focus:ring-danger/30' : 'border-line focus:border-primary focus:ring-primary/30'"
                   :aria-invalid="invalid(edits[r.b.id])" @keydown.enter.prevent="nextInput">
