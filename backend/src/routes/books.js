@@ -9,6 +9,7 @@ import { lookupBook, seriesRows } from '../lib/book-lookup.js'
 import { newReceipt } from '../lib/receipts.js'
 import { sameSeries } from '../lib/series-match.js'
 import { logDeletion } from '../lib/deletion-log.js'
+import { archiveItem } from '../lib/item-archive.js'
 
 const ISBN_RE = /^([0-9]{13}|[0-9]{9}[0-9X])$/ // same rule as the books table
 
@@ -348,8 +349,9 @@ router.delete('/:id', async (req, res) => {
          LEFT JOIN "MD_locations" l ON l.id = i.location_id WHERE i.book_id = $1 ORDER BY l.code`, [id])).rows
     const moves = (await c.query('SELECT count(*)::int AS n FROM "TD_stock_movements" WHERE book_id = $1', [id])).rows[0].n
     const counted = shelves.filter((s) => s.quantity != null)
+    const archive = await archiveItem(c, 'book', id)
     await logDeletion(c, {
-      type: 'book', id, by: req.user.name, movements: moves, snapshot: { ...book, shelves },
+      type: 'book', id, by: req.user.name, movements: moves, snapshot: { ...archive.item, shelves, _archive: archive.rows },
       name: (book.title_th || book.title_en || book.title_jp || '') + (book.volume_label ? ' เล่ม ' + book.volume_label : ''),
       code: book.isbn, quantity: counted.length ? counted.reduce((n, s) => n + s.quantity, 0) : null,
       locations: shelves.filter((s) => s.code).map((s) => s.quantity != null ? `${s.code} (${s.quantity})` : s.code).join(', '),

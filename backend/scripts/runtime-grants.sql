@@ -33,6 +33,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON
 GRANT SELECT, INSERT, DELETE ON "TD_stock_movements", "TD_stock_receipt_items", "TD_price_history" TO inventory_runtime;
 -- append only
 GRANT SELECT, INSERT ON "MD_book_sets", "TD_stock_receipts", "TD_card_price_assessments", "TD_deletion_log", "TD_shopee_emails" TO inventory_runtime;
+GRANT UPDATE (restored_by, restored_at) ON "TD_deletion_log" TO inventory_runtime; -- restore marks the line
 -- Shopee orders are upserted (INSERT ... ON CONFLICT DO UPDATE needs UPDATE)
 GRANT SELECT, INSERT, UPDATE ON "TD_shopee_orders" TO inventory_runtime;
 

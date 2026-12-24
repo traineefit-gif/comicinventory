@@ -4,13 +4,14 @@ import { api } from '@/api'
 import { t } from '@/i18n'
 import { fmtDateTime, num } from '@/utils/format.js'
 import { useLoader } from '@/composables/useLoader.js'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import Cover from '@/components/Cover.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import Icon from '@/components/Icon.vue'
 import Pager from '@/components/Pager.vue'
 import StateBox from '@/components/StateBox.vue'
 
-// Deletion log: who deleted which book or card, and when. Rows are written by the delete itself and never edited.
+// Deletion log: who deleted which book or card, and when. Rows are written by the delete itself; restore only marks them.
 const LIMIT = 20
 const TYPES = [['all', 'tab.all'], ['book', 'del.book'], ['card', 'del.card']]
 const f = reactive({ type: 'all', search: '' })
@@ -30,6 +31,24 @@ const items = computed(() => list.data.value?.items ?? [])
 const total = computed(() => list.data.value?.total ?? 0)
 const pages = computed(() => Math.max(1, Math.ceil(total.value / LIMIT)))
 const filtered = computed(() => f.type !== 'all' || !!f.search.trim())
+
+// Restore puts the item back with the stock and history the delete removed.
+const toRestore = ref(null)
+const restoreError = ref('')
+const done = ref('')
+async function confirmRestore() {
+  restoreError.value = ''
+  try {
+    await api.restoreDeletion(toRestore.value.id)
+  } catch (e) {
+    restoreError.value = t(e.reason === 'code taken' ? 'del.restoreTaken' : e.reason === 'already restored' ? 'del.restoreAlready' : 'del.restoreError')
+    if (e.reason === 'already restored') list.load()
+    throw e
+  }
+  done.value = t('del.restoreDone', { name: toRestore.value.name })
+  list.load()
+}
+function askRestore(d) { restoreError.value = ''; done.value = ''; toRestore.value = d }
 </script>
 
 <template>
@@ -56,8 +75,9 @@ const filtered = computed(() => f.type !== 'all' || !!f.search.trim())
   <StateBox v-else-if="!items.length && filtered" icon="search" :title="t('state.noResultTitle')" :body="t('state.noResultBody')" />
   <StateBox v-else-if="!items.length" icon="trash" :title="t('del.emptyTitle')" :body="t('del.emptyBody')" />
   <template v-else>
+    <p v-if="done" role="status" class="rounded-xl bg-success/10 px-4 py-3 text-sm font-medium text-success">{{ done }}</p>
     <div class="card overflow-x-auto">
-      <table class="w-full min-w-[52rem] text-sm">
+      <table class="w-full min-w-[60rem] text-sm">
         <thead class="border-b border-line text-left text-xs font-semibold uppercase tracking-wide text-ink/60">
           <tr>
             <th class="px-4 py-3">{{ t('del.when') }}</th>
@@ -66,6 +86,7 @@ const filtered = computed(() => f.type !== 'all' || !!f.search.trim())
             <th class="px-4 py-3 text-right">{{ t('del.qty') }}</th>
             <th class="px-4 py-3">{{ t('del.shelf') }}</th>
             <th class="px-4 py-3 text-right">{{ t('del.moves') }}</th>
+            <th class="px-4 py-3 text-right">{{ t('del.restoreCol') }}</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-line">
@@ -87,6 +108,13 @@ const filtered = computed(() => f.type !== 'all' || !!f.search.trim())
             <td class="px-4 py-3 text-right tabular-nums">{{ d.quantity == null ? '–' : num(d.quantity) }}</td>
             <td class="px-4 py-3 text-ink/80">{{ d.locations || '–' }}</td>
             <td class="px-4 py-3 text-right tabular-nums" :class="d.movements ? 'font-semibold text-danger' : 'text-ink/60'">{{ num(d.movements) }}</td>
+            <td class="px-4 py-3 text-right">
+              <p v-if="d.restored_at" class="text-xs text-ink/70">
+                <span class="inline-flex items-center gap-1 rounded-full bg-success/10 px-2 py-0.5 font-semibold text-success"><Icon name="check" :size="13" />{{ t('del.restored') }}</span>
+                <span class="mt-1 block whitespace-nowrap">{{ d.restored_by }} · {{ fmtDateTime(d.restored_at) }}</span>
+              </p>
+              <button v-else type="button" class="btn min-h-9 px-3 text-sm" @click="askRestore(d)"><Icon name="history" :size="15" />{{ t('del.restore') }}</button>
+            </td>
           </tr>
         </tbody>
       </table>
@@ -96,4 +124,7 @@ const filtered = computed(() => f.type !== 'all' || !!f.search.trim())
       <Pager v-if="pages > 1" inline :page="page" :pages="pages" @go="go" />
     </div>
   </template>
+  <ConfirmDialog v-if="toRestore" tone="primary" :title="t('del.restoreTitle')"
+    :body="t(toRestore.full_restore ? 'del.restoreBody' : 'del.restoreBodyBasic', { name: toRestore.name })"
+    :confirm-label="t('del.restore')" :error-text="restoreError" :on-confirm="confirmRestore" @close="toRestore = null" />
 </template>

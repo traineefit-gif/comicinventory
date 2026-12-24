@@ -13,10 +13,9 @@ async function request(path, options = {}) {
     const err = new Error('HTTP ' + res.status)
     err.status = res.status
     if (res.status === 429) err.retryAfter = Number(res.headers.get('Retry-After')) || 60
-    if (res.status === 503 && path === '/cards/receive') {
-      const body = await res.json().catch(() => null)
-      if (body?.error === 'card collection migration required') err.code = 'cardCollectionMigration'
-    }
+    const body = await res.json().catch(() => null)
+    err.reason = typeof body?.error === 'string' ? body.error : undefined
+    if (res.status === 503 && path === '/cards/receive' && err.reason === 'card collection migration required') err.code = 'cardCollectionMigration'
     throw err
   }
   return res.status === 204 ? null : res.json()
@@ -68,6 +67,7 @@ export const api = {
   shopeeSummary: (params, signal) => request('/shopee/summary?' + new URLSearchParams(params), { signal }),
   shopeeOrders: (params, signal) => request('/shopee/orders?' + new URLSearchParams(params), { signal }),
   deletions: (params, signal) => request('/deletions?' + new URLSearchParams(params), { signal }),
+  restoreDeletion: (id) => request('/deletions/' + encodeURIComponent(id) + '/restore', { method: 'POST' }),
   movementsFinance: (params, signal) => request('/stock-movements/finance?' + new URLSearchParams(params), { signal }),
   listMovements(params, signal) {
     const q = new URLSearchParams()

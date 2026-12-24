@@ -1,5 +1,6 @@
 import { coverUrl, issueFields, money, receiptItems, text } from '../lib/validation.js'
 import { logDeletion } from '../lib/deletion-log.js'
+import { archiveItem } from '../lib/item-archive.js'
 import { Router } from 'express'
 import { query, tx } from '../db.js'
 import { HttpError, toId } from '../lib/http.js'
@@ -313,8 +314,10 @@ router.delete('/:id', async (req, res) => {
       `SELECT c.*, l.code AS location_code FROM "MD_cards" c LEFT JOIN "MD_locations" l ON l.id = c.location_id WHERE c.id = $1 FOR UPDATE OF c`, [id])).rows[0]
     if (!card) throw new HttpError(404, 'not found')
     const moves = (await c.query('SELECT count(*)::int AS n FROM "TD_stock_movements" WHERE card_id = $1', [id])).rows[0].n
+    const archive = await archiveItem(c, 'card', id)
     await logDeletion(c, {
-      type: 'card', id, by: req.user.name, movements: moves, snapshot: card, name: card.title,
+      type: 'card', id, by: req.user.name, movements: moves, name: card.title,
+      snapshot: { ...archive.item, location_code: card.location_code, _archive: archive.rows },
       code: card.ean13 || [card.set_code, card.card_number].filter(Boolean).join(' ') || card.product_code,
       quantity: card.quantity_on_hand, locations: card.location_code,
     })
