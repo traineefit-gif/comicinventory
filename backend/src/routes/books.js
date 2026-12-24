@@ -10,6 +10,7 @@ import { newReceipt } from '../lib/receipts.js'
 import { sameSeries } from '../lib/series-match.js'
 import { logDeletion } from '../lib/deletion-log.js'
 import { archiveItem } from '../lib/item-archive.js'
+import { isbnChecksumOk } from '../lib/isbn.js'
 
 const ISBN_RE = /^([0-9]{13}|[0-9]{9}[0-9X])$/ // same rule as the books table
 
@@ -168,6 +169,7 @@ router.post('/receive', async (req, res) => {
       if (!book && it.book_id != null && it.book_id !== '') throw new HttpError(404, `book ${it.book_id} not found`)
       if (!book) {
         if (!it.nb) throw new HttpError(400, `isbn ${it.isbn} is not registered and has no new_book data`)
+        if (it.isbn && !isbnChecksumOk(it.isbn)) throw new HttpError(400, 'isbn check digit')
         const nb = it.nb
         const names = [nb.title_en, nb.title_th, nb.title_jp].map((s) => String(s ?? '').trim())
         if (!names.some(Boolean)) throw new HttpError(400, `${it.isbn ?? 'new book'}: a title in at least one language is required`)
@@ -322,8 +324,10 @@ router.patch('/:id', async (req, res) => {
   const cols = Object.keys(set)
   if (!cols.length && price === undefined && cost === undefined && quantity === undefined) throw new HttpError(400, 'nothing to change')
   await tx(async (c) => {
-    const book = (await c.query('SELECT id, book_set_id, price_thb, title_en, title_th, title_jp FROM "MD_books" WHERE id = $1 FOR UPDATE', [id])).rows[0]
+    const book = (await c.query('SELECT id, isbn, book_set_id, price_thb, title_en, title_th, title_jp FROM "MD_books" WHERE id = $1 FOR UPDATE', [id])).rows[0]
     if (!book) throw new HttpError(404, 'not found')
+    // a new ISBN must have a valid check digit; keeping an old one saved with a typo is still allowed
+    if (set.isbn && set.isbn !== book.isbn && !isbnChecksumOk(set.isbn)) throw new HttpError(400, 'isbn check digit')
     const names = ['title_en', 'title_th', 'title_jp'].map((k) => (k in set ? set[k] : book[k]))
     if (!names.some(Boolean) && !book.book_set_id) throw new HttpError(400, 'a title in at least one language is required')
 

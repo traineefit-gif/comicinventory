@@ -11,6 +11,7 @@ import { t } from '@/i18n'
 import { search } from '@/stores/search.js'
 import { baht, fmtDateTime, num, today } from '@/utils/format.js'
 import { useBookScanner, normIsbn, ISBN_RE } from '@/composables/useBookScanner.js'
+import { isbnChecksumOk } from '@/utils/bookCode.js'
 import { useItemSearch } from '@/composables/useItemSearch.js'
 import Cover from '@/components/Cover.vue'
 import Icon from '@/components/Icon.vue'
@@ -77,7 +78,7 @@ async function scan(raw) {
   } catch (e) {
     if (e.name === 'AbortError') return
     cur.value = null
-    say(t('state.errorBody'), 'err')
+    say(t(e.reason === 'isbn check digit' ? 'rc.checkDigit' : 'state.errorBody'), 'err')
   }
 }
 
@@ -134,7 +135,7 @@ async function searchAgain() {
     Object.assign(form, { publisher: d.publisher ?? '', volume: d.volume_label ?? form.volume, cover_url: d.cover_url || form.cover_url })
     cur.value = { ...cur.value, draft: d }
     if (!d.source || d.source === 'manual') aiError.value = t('rc.againNone')
-  } catch (e) { if (e.name !== 'AbortError' && cur.value === entry) aiError.value = t('state.errorBody') } finally { researching.value = false }
+  } catch (e) { if (e.name !== 'AbortError' && cur.value === entry) aiError.value = t(e.reason === 'isbn check digit' ? 'rc.checkDigit' : 'state.errorBody') } finally { researching.value = false }
 }
 
 // picked an existing series: copy names, author, publisher so they are spelled exactly as before
@@ -151,6 +152,7 @@ function addToCart() {
   const isOld = cur.value.found, b = cur.value.book
   const isbn = cur.value.manual ? normIsbn(form.isbn) || null : cur.value.isbn
   if (isbn && !ISBN_RE.test(isbn)) return fail(t('rc.invalid'))
+  if (isbn && !isOld && !isbnChecksumOk(isbn)) return fail(t('rc.checkDigit'))
   const year = String(form.year).trim()
   if (!isOld && year && !(Number.isInteger(+year) && +year >= 1 && +year <= 9999)) return fail(t('rc.yearInvalid'))
   if (!isOld && !form.title_jp.trim() && !form.title_en.trim() && !form.title_th.trim()) return fail(t('rc.titleRequired'))

@@ -1,6 +1,7 @@
 <script setup>
 import { validPrice, validHttpUrl } from '@/utils/validation.js'
 import { normIsbn, ISBN_RE } from '@/composables/useBookScanner.js'
+import { isbnChecksumOk } from '@/utils/bookCode.js'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { api } from '@/api'
 import { baht } from '@/utils/format.js'
@@ -63,6 +64,7 @@ async function saveEdit() {
   const f = ed.f
   const isbn = normIsbn(f.isbn)
   if (isbn && !ISBN_RE.test(isbn)) { ed.error = t('rc.invalid'); return } // empty = no ISBN
+  if (isbn && isbn !== props.item.isbn && !isbnChecksumOk(isbn)) { ed.error = t('rc.checkDigit'); return } // a typo saved earlier may stay
   const y = str(f.publication_year).trim()
   if (y && !(Number.isInteger(+y) && +y >= 1 && +y <= 9999)) { ed.error = t('rc.yearInvalid'); return }
   if (![f.title_en, f.title_th, f.title_jp].some((s) => s.trim())) { ed.error = t('rc.titleRequired'); return }

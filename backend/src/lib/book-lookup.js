@@ -3,6 +3,7 @@ import { query } from '../db.js'
 import { identifyBook } from './ai.js'
 import { HttpError } from './http.js'
 import { BOOKS_BASE } from './inventory-queries.js'
+import { isbnChecksumOk } from './isbn.js'
 import { coverUrl } from './validation.js'
 import { agreesWithJapanese, sameSeries, seriesCandidates } from './series-match.js'
 
@@ -79,6 +80,8 @@ export async function lookupBook(isbn, hint, again) {
   }
   const { rows } = await query(`SELECT * FROM (${BOOKS_BASE}) x WHERE isbn = $1`, [isbn])
   if (rows[0]) return { found: true, book: rows[0] }
+  // not in stock and the check digit is wrong: a typo or a misread barcode, not a book to look up
+  if (!isbnChecksumOk(isbn)) throw new HttpError(422, 'isbn check digit')
 
   const [ext, jp] = await Promise.all([bookApi(isbn), openBd(isbn)])
   const evidence = { open_library: ext, openbd: jp }
