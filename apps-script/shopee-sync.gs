@@ -15,6 +15,9 @@
  *
  * Each synced thread gets the Gmail label "ComicInventory/Synced", so it is not sent again.
  * To re-send everything, remove that label from the threads (the server ignores duplicates).
+ *
+ * Run `repairShopeeOrders` once after a server fix to the email reader: it asks the server which
+ * orders were read wrong and sends just those orders' emails again, so their items are read anew.
  */
 
 // Every Shopee email not yet synced, any age. The server skips anything that is not an order.
@@ -74,6 +77,36 @@ function post_(apiUrl, key, emails) {
     if ((code === 429 || code >= 500) && attempt < 2) { Utilities.sleep(60000); continue; }
     throw new Error('Comic Inventory API returned ' + code + ': ' + res.getContentText().slice(0, 200));
   }
+}
+
+// Sends again the emails of the orders the server lists as read wrong (GET <API_URL>/repair).
+function repairShopeeOrders() {
+  var props = PropertiesService.getScriptProperties();
+  var apiUrl = props.getProperty('API_URL');
+  var key = props.getProperty('SYNC_KEY');
+  if (!apiUrl || !key) throw new Error('Set API_URL and SYNC_KEY in Project Settings → Script properties');
+  var res = UrlFetchApp.fetch(apiUrl.replace(/\/+$/, '') + '/repair', { headers: { 'X-Sync-Key': key }, muteHttpExceptions: true });
+  if (res.getResponseCode() !== 200) throw new Error('Comic Inventory API returned ' + res.getResponseCode() + ': ' + res.getContentText().slice(0, 200));
+  var orders = JSON.parse(res.getContentText()).orders || [];
+  var started = Date.now();
+  var totals = { orders: 0, repaired: 0, notFound: 0 };
+  for (var o = 0; o < orders.length; o++) {
+    if (Date.now() - started > TIME_BUDGET_MS) break;
+    var threads = GmailApp.search('from:info@mail.shopee.co.th "' + orders[o] + '"', 0, 10);
+    var emails = [];
+    threads.forEach(function (thread) {
+      thread.getMessages().forEach(function (m) {
+        if (m.getSubject().indexOf(orders[o]) < 0 && m.getPlainBody().indexOf(orders[o]) < 0) return;
+        var body = m.getBody().replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<head[\s\S]*?<\/head>/i, '');
+        emails.push({ id: m.getId(), date: m.getDate().toISOString(), subject: m.getSubject(), body: body });
+      });
+    });
+    if (!emails.length) { totals.notFound++; continue; }
+    for (var i = 0; i < emails.length; i += EMAILS_PER_REQUEST) totals.repaired += post_(apiUrl, key, emails.slice(i, i + EMAILS_PER_REQUEST)).repaired || 0;
+    totals.orders++;
+  }
+  Logger.log('Orders to repair %s · sent %s · repaired %s · emails not found %s%s', orders.length, totals.orders, totals.repaired, totals.notFound,
+    totals.orders + totals.notFound < orders.length ? ' · more left: run it again' : '');
 }
 
 function installTrigger() {

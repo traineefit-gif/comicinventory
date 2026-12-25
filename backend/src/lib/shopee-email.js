@@ -67,7 +67,9 @@ function statusOf(subject, text) {
   return 'other'
 }
 
-const ITEM = /(?:^|\s)\d{1,3}\.\s*(.+?)\s+(?:ตัวเลือกสินค้า:\s*(.*?)\s+)?จำนวน:\s*(\d+)\s+ราคา:\s*฿\s*([\d,]+(?:\.\d+)?)/g
+// One order line: "1. <name> [ตัวเลือกสินค้า: <option>] จำนวน: <qty> ราคา: ฿<price>".
+// The option may be empty ("ตัวเลือกสินค้า: จำนวน: 1"), so it must never run past the line's own "จำนวน:".
+const ITEM = /(?:^|\s)\d{1,3}\.\s*(.+?)\s+(?:ตัวเลือกสินค้า:\s*((?:(?!จำนวน:).)*?)\s*)?จำนวน:\s*(\d+)\s+ราคา:\s*฿\s*([\d,]+(?:\.\d+)?)/g
 
 export function parseShopeeEmail({ subject = '', body = '' } = {}) {
   subject = bodyText(subject)

@@ -26,6 +26,22 @@ test('to-ship sale with several items', () => {
   assert.deepEqual([o.subtotal, o.shipping, o.total], [2295, 0, 2295])
 })
 
+test('an empty option does not swallow the next item', () => {
+  const o = parseShopeeEmail({
+    subject: 'คำสั่งซื้อชำระเงินปลายทาง #2612150DDDDDD4 จากผู้ซื้อ demo_buyer ถูกยืนยันแล้ว',
+    body: html(['วันที่สั่งซื้อ:', '15/12/2026 20:31:55',
+      '1. [มังงะ] Demo Set. 1-2 เล่มจบ', 'ตัวเลือกสินค้า:', '', 'จำนวน:', '1', 'ราคา:', '฿170',
+      '2. [มังงะ] Other Book 1 เล่มจบ', 'ตัวเลือกสินค้า:', '', 'จำนวน:', '1', 'ราคา:', '฿80',
+      '3. Third', 'ตัวเลือกสินค้า:', 'เล่ม 2', 'จำนวน:', '3', 'ราคา:', '฿60',
+      'ยอดรวมค่าสินค้า:', '฿430']),
+  })
+  assert.deepEqual(o.items, [
+    { name: '[มังงะ] Demo Set. 1-2 เล่มจบ', option: null, quantity: 1, price: 170 },
+    { name: '[มังงะ] Other Book 1 เล่มจบ', option: null, quantity: 1, price: 80 },
+    { name: 'Third', option: 'เล่ม 2', quantity: 3, price: 60 },
+  ])
+})
+
 test('cash-on-delivery confirmation and cancellation', () => {
   const cod = parseShopeeEmail({ subject: 'คำสั่งซื้อชำระเงินปลายทาง #26121500BBBBB2 จากผู้ซื้อ demo_buyer ถูกยืนยันแล้ว', body: html(['วันที่สั่งซื้อ:', '15/12/2026 20:31:55', '1.', 'Set Box', 'จำนวน:', '1', 'ราคา:', '฿609']) })
   assert.equal(cod.status, 'confirmed')

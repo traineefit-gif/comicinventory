@@ -23,11 +23,19 @@ ingest.use((req, res, next) => {
 })
 
 const STATUSES = ['confirmed', 'to_ship', 'shipped', 'delivered', 'completed', 'cancelled', 'other']
+// items read by the old parser: an empty option swallowed the next line, so an option holds "จำนวน:"
+const BROKEN_ITEMS = `EXISTS (SELECT 1 FROM jsonb_array_elements(items) it WHERE it->>'option' ~ 'จำนวน\\s*:')`
+
+// GET /api/shopee/ingest/repair → the order numbers whose emails should be sent again
+ingest.get('/repair', async (req, res) => {
+  const { rows } = await query(`SELECT order_sn FROM "TD_shopee_orders" WHERE ${BROKEN_ITEMS} ORDER BY order_sn`)
+  res.json({ orders: rows.map((r) => r.order_sn) })
+})
 
 ingest.post('/', async (req, res) => {
   const emails = req.body?.emails
   if (!Array.isArray(emails) || emails.length > 20) throw new HttpError(400, 'emails must be an array of at most 20')
-  const result = { saved: 0, duplicate: 0, skipped: 0 }
+  const result = { saved: 0, duplicate: 0, skipped: 0, repaired: 0 }
   for (const e of emails) {
     const id = typeof e?.id === 'string' ? e.id.trim().slice(0, 200) : ''
     const at = new Date(e?.date)
@@ -38,7 +46,18 @@ ingest.post('/', async (req, res) => {
         `INSERT INTO "TD_shopee_emails" (message_id, order_sn, status, subject, received_at) VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (message_id) DO NOTHING RETURNING message_id`,
         [id, order.order_sn, order.status, order.subject, at.toISOString()])).rowCount
-      if (!fresh) return false
+      if (!fresh) {
+        // An email sent again (see repairShopeeOrders in the Apps Script) re-reads the items of an order that
+        // the old parser read wrong; any other repeat changes nothing.
+        if (order.items.length) {
+          const fixed = (await c.query(
+            `UPDATE "TD_shopee_orders" SET items = $2::jsonb, updated_at = now()
+              WHERE order_sn = $1 AND ${BROKEN_ITEMS} AND $2::jsonb IS DISTINCT FROM items`,
+            [order.order_sn, JSON.stringify(order.items)])).rowCount
+          if (fixed) result.repaired++
+        }
+        return false
+      }
       // the newest email decides the status; order details fill in whatever is still missing
       await c.query(
         `INSERT INTO "TD_shopee_orders" AS o (order_sn, direction, status, counterparty, cod, ordered_at, items, subtotal, shipping, total, last_email_at)
