@@ -51,17 +51,27 @@ const rows = computed(() => {
   return out
 })
 
-// ---- typed prices (id -> text), saved together ----
+// ---- typed prices and costs (id -> text), saved together ----
 const edits = reactive({})
-const dirty = computed(() => Object.entries(edits).filter(([, v]) => String(v).trim() !== ''))
-const invalid = (v) => String(v ?? '').trim() !== '' && !validPrice(v, MAX_PRICE)
-const hasInvalid = computed(() => dirty.value.some(([, v]) => invalid(v)))
+const costEdits = reactive({})
+const typed = (v) => String(v ?? '').trim() !== ''
+const dirty = computed(() => [...new Set([...Object.keys(edits).filter((id) => typed(edits[id])), ...Object.keys(costEdits).filter((id) => typed(costEdits[id]))])])
+const invalid = (v) => typed(v) && !validPrice(v, MAX_PRICE)
+const hasInvalid = computed(() => dirty.value.some((id) => invalid(edits[id]) || invalid(costEdits[id])))
+// the price or cost the book will have after saving (typed value first, then the saved one)
+const after = (b, map, saved) => (typed(map[b.id]) && !invalid(map[b.id]) ? Number(String(map[b.id]).trim()) : saved)
+const belowCost = (b) => {
+  const price = after(b, edits, b.price)
+  const cost = after(b, costEdits, b.cost)
+  return price != null && cost != null && price < cost
+}
 const saving = ref(false)
 const message = reactive({ text: '', tone: 'ok' })
 const say = (text, tone = 'ok') => Object.assign(message, { text, tone })
 
+// Enter moves down the same column: price to the next price, cost to the next cost
 function nextInput(e) {
-  const all = [...document.querySelectorAll('[data-price-input]')]
+  const all = [...document.querySelectorAll(e.target.hasAttribute('data-cost-input') ? '[data-cost-input]' : '[data-price-input]')]
   const i = all.indexOf(e.target)
   ;(all[i + 1] ?? all[i])?.focus()
   all[i + 1]?.select?.()
@@ -71,10 +81,14 @@ async function saveAll() {
   saving.value = true
   say('')
   try {
-    const body = dirty.value.map(([id, v]) => ({ id: Number(id), price: Number(String(v).trim()) }))
+    const body = dirty.value.map((id) => ({
+      id: Number(id),
+      ...(typed(edits[id]) && { price: Number(String(edits[id]).trim()) }),
+      ...(typed(costEdits[id]) && { cost: Number(String(costEdits[id]).trim()) }),
+    }))
     let updated = 0
     for (let i = 0; i < body.length; i += 200) updated += (await api.saveBookPrices(body.slice(i, i + 200))).updated
-    for (const [id] of dirty.value) delete edits[id]
+    for (const id of dirty.value) { delete edits[id]; delete costEdits[id] }
     say(t('pr.saved', { n: num(updated) }))
     list.load()
   } catch {
@@ -117,7 +131,11 @@ function fillPage() {
 }
 const canFill = computed(() => items.value.some((b) => b.price == null && suggest(b) != null && !String(edits[b.id] ?? '').trim()))
 
-function discard() { for (const k of Object.keys(edits)) delete edits[k]; say('') }
+function discard() {
+  for (const k of Object.keys(edits)) delete edits[k]
+  for (const k of Object.keys(costEdits)) delete costEdits[k]
+  say('')
+}
 
 // ---- one price for a whole series ----
 const seriesPrice = reactive({})
@@ -180,20 +198,21 @@ nextTick(() => document.querySelector('[data-price-search]')?.focus())
   <StateBox v-else-if="!items.length" icon="check" :title="t('pr.doneTitle')" :body="t('pr.doneBody')" />
   <template v-else>
     <div class="card overflow-x-auto" :class="list.status.value === 'loading' && 'opacity-60'">
-      <table class="w-full min-w-[48rem] text-sm">
+      <table class="w-full min-w-[56rem] text-sm">
         <thead class="border-b border-line text-left text-xs font-semibold uppercase tracking-wide text-ink/60">
           <tr>
             <th class="px-4 py-3">{{ t('pr.book') }}</th>
             <th class="px-4 py-3">ISBN</th>
             <th class="px-4 py-3 text-right">{{ t('pr.cover') }}</th>
             <th class="px-4 py-3 text-right">{{ t('pr.current') }}</th>
-            <th class="w-40 px-4 py-3">{{ t('pr.new') }}</th>
+            <th class="w-36 px-4 py-3">{{ t('pr.new') }}</th>
+            <th class="w-32 px-4 py-3">{{ t('pr.cost') }}</th>
           </tr>
         </thead>
         <tbody>
           <template v-for="r in rows" :key="r.key">
             <tr v-if="r.head" class="border-t-2 border-line bg-secondary/30">
-              <td colspan="5" class="px-4 py-2.5">
+              <td colspan="6" class="px-4 py-2.5">
                 <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
                   <p class="min-w-0 flex-1">
                     <strong class="font-semibold">{{ seriesName(r.b) || '–' }}</strong>
@@ -231,7 +250,16 @@ nextTick(() => document.querySelector('[data-price-search]')?.focus())
                 <input :id="'p' + r.b.id" v-model="edits[r.b.id]" data-price-input type="text" inputmode="decimal" autocomplete="off" :placeholder="suggest(r.b) == null ? '' : String(suggest(r.b))"
                   class="h-9 w-full rounded-lg border bg-surface px-2.5 text-right tabular-nums focus:outline-none focus:ring-2"
                   :class="invalid(edits[r.b.id]) ? 'border-danger focus:ring-danger/30' : 'border-line focus:border-primary focus:ring-primary/30'"
-                  :aria-invalid="invalid(edits[r.b.id])" @keydown.enter.prevent="nextInput">
+                  :aria-invalid="invalid(edits[r.b.id])" :aria-describedby="belowCost(r.b) ? 'bc' + r.b.id : undefined" @keydown.enter.prevent="nextInput">
+                <p v-if="belowCost(r.b)" :id="'bc' + r.b.id" class="mt-1 text-xs font-medium text-warning">{{ t('pr.belowCost') }}</p>
+              </td>
+              <td class="px-4 py-2">
+                <label class="sr-only" :for="'c' + r.b.id">{{ t('pr.cost') }} {{ bookName(r.b) }}</label>
+                <input :id="'c' + r.b.id" v-model="costEdits[r.b.id]" data-cost-input type="text" inputmode="decimal" autocomplete="off"
+                  :placeholder="r.b.cost == null ? '' : String(r.b.cost)"
+                  class="h-9 w-full rounded-lg border bg-surface px-2.5 text-right tabular-nums focus:outline-none focus:ring-2"
+                  :class="invalid(costEdits[r.b.id]) ? 'border-danger focus:ring-danger/30' : 'border-line focus:border-primary focus:ring-primary/30'"
+                  :aria-invalid="invalid(costEdits[r.b.id])" @keydown.enter.prevent="nextInput">
               </td>
             </tr>
           </template>

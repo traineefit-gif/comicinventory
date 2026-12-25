@@ -216,22 +216,32 @@ router.get('/cover-prices', async (req, res) => {
   res.json({ prices })
 })
 
-// Many selling prices at once: [{ id, price }]. Each change is a price history row, as with a single edit.
+// Many prices at once: [{ id, price?, cost? }]. Each selling price change is a price history row, as with a single edit;
+// the cost per copy has no history, as in the single edit.
 router.post('/prices', async (req, res) => {
   const items = req.body?.items
   if (!Array.isArray(items) || !items.length || items.length > 200) throw new HttpError(400, 'items must be 1-200 prices')
   const wanted = new Map()
-  for (const it of items) wanted.set(toId(it?.id), money(it?.price, 9999999))
+  for (const it of items) {
+    const price = it?.price === undefined ? undefined : money(it.price, 9999999)
+    const cost = it?.cost === undefined ? undefined : money(it.cost, 9999999)
+    if (price === undefined && cost === undefined) throw new HttpError(400, 'price or cost required')
+    wanted.set(toId(it?.id), { price, cost })
+  }
   const updated = await tx(async (c) => {
-    const rows = (await c.query('SELECT id, price_thb FROM "MD_books" WHERE id = ANY($1::bigint[]) ORDER BY id FOR UPDATE', [[...wanted.keys()]])).rows
+    const rows = (await c.query('SELECT id, price_thb, cost_thb FROM "MD_books" WHERE id = ANY($1::bigint[]) ORDER BY id FOR UPDATE', [[...wanted.keys()]])).rows
     if (rows.length !== wanted.size) throw new HttpError(404, 'book not found')
     let n = 0
     for (const r of rows) {
-      const price = wanted.get(Number(r.id))
-      if (r.price_thb === price) continue
-      await c.query('INSERT INTO "TD_price_history" (book_id, old_price, new_price) VALUES ($1, $2, $3)', [r.id, r.price_thb, price])
-      await c.query('UPDATE "MD_books" SET price_thb = $1 WHERE id = $2', [price, r.id])
-      n++
+      const { price, cost } = wanted.get(Number(r.id))
+      const newPrice = price !== undefined && r.price_thb !== price
+      const newCost = cost !== undefined && r.cost_thb !== cost
+      if (newPrice) {
+        await c.query('INSERT INTO "TD_price_history" (book_id, old_price, new_price) VALUES ($1, $2, $3)', [r.id, r.price_thb, price])
+        await c.query('UPDATE "MD_books" SET price_thb = $1 WHERE id = $2', [price, r.id])
+      }
+      if (newCost) await c.query('UPDATE "MD_books" SET cost_thb = $1 WHERE id = $2', [cost, r.id])
+      if (newPrice || newCost) n++
     }
     return n
   })
