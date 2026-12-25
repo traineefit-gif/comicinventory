@@ -6,7 +6,7 @@ import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import Cover from '@/components/Cover.vue'
 import Icon from '@/components/Icon.vue'
 import PageBanner from '@/components/PageBanner.vue'
-import { ISBN_RE, normIsbn } from '@/utils/bookCode.js'
+import { useBookScanner, ISBN_RE, normIsbn } from '@/composables/useBookScanner.js'
 import { useItemSearch } from '@/composables/useItemSearch.js'
 import { t } from '@/i18n'
 import { localized } from '@/utils/lang.js'
@@ -55,6 +55,7 @@ loadShelves()
 onBeforeUnmount(() => ctrl.abort())
 
 watch(shelfId, () => {
+  lastScanned.value = null
   error.value = null
   shelfError.value = ''
   success.value = null
@@ -135,13 +136,21 @@ async function addBook(key, scanned = false) {
   }
 }
 
+// Scan after scan, like the stock count: each ISBN (typed + Enter, a USB scanner or the camera) is one copy.
+// Scans that arrive while an earlier one is still being looked up wait in the queue instead of being dropped.
 function scanBook() {
-  if (lookup.value || saving.value) return
+  if (saving.value) return
   const code = normIsbn(isbn.value)
-  if (!ISBN_RE.test(code)) { error.value = { message: 'rc.invalid' }; return }
+  if (!code) return
   isbn.value = ''
-  addBook(code)
+  if (!ISBN_RE.test(code)) { error.value = { message: 'rc.invalid', isbn: code }; return }
+  addBook(code, true)
 }
+// a USB scanner works anywhere on the page, even when the ISBN box does not have the focus
+useBookScanner((raw) => {
+  const code = normIsbn(raw)
+  if (destination.value && !saving.value && ISBN_RE.test(code)) addBook(code, true)
+})
 
 function openBookCamera() {
   lastScanned.value = null
@@ -175,6 +184,7 @@ async function submit(mode) {
     })
     success.value = { ...result, counted }
     rows.value = []
+    lastScanned.value = null
     reset()
   } catch (e) {
     error.value = { message: e.status === 409 || e.status === 404 ? 'sh.stockChanged' : 'form.saveError' }
@@ -234,10 +244,18 @@ async function submit(mode) {
           ISBN
           <input ref="bookInput" v-model="isbn" :disabled="!destination || saving" class="mt-1 block h-11 w-full rounded-xl border border-line bg-surface px-3" inputmode="text" placeholder="978…" maxlength="25" autocomplete="off" required>
         </label>
-        <button class="btn btn-primary" :disabled="!destination || lookup || saving" type="submit">{{ t('sh.add') }}</button>
-        <button class="btn" :disabled="!destination || lookup || saving" type="button" @click="openBookCamera"><Icon name="camera" :size="16" />{{ t('sh.scanBook') }}</button>
+        <button class="btn btn-primary" :disabled="!destination || saving" type="submit">{{ t('sh.add') }}</button>
+        <button class="btn" :disabled="!destination || saving" type="button" @click="openBookCamera"><Icon name="camera" :size="16" />{{ t('sh.scanBook') }}</button>
       </form>
       <p class="text-sm text-ink/70">{{ t(destination ? 'sh.searchHint' : 'sh.chooseFirst') }}</p>
+      <div v-if="destination && lastScanned && !camera" role="status" class="flex items-center gap-3 rounded-xl border border-success/30 bg-success/10 p-2.5">
+        <Cover :src="lastScanned.book.cover_url" :title="localized(lastScanned.book, 'title')" :volume="lastScanned.book.volume" class="h-12 w-9 shrink-0 rounded" />
+        <div class="min-w-0 flex-1">
+          <p class="text-xs text-ink/70">{{ t('sh.lastScanned') }}</p>
+          <p class="break-words font-semibold">{{ localized(lastScanned.book, 'title') }}<span v-if="lastScanned.book.volume_label"> · {{ lastScanned.book.volume_label }}</span></p>
+        </div>
+        <span class="shrink-0 text-lg font-bold tabular-nums">× {{ lastScanned.quantity }}</span>
+      </div>
       <ul v-if="destination && found.length" class="divide-y divide-line">
         <li v-for="book in found" :key="book.id">
           <button type="button" class="block w-full py-2 text-left font-medium text-primary" :disabled="lookup || saving" @click="addBook({ id: book.id }); reset()">{{ localized(book, 'title') }}<span v-if="book.volume_label"> · {{ book.volume_label }}</span></button>
@@ -263,7 +281,7 @@ async function submit(mode) {
           <p class="text-xs text-ink/70">{{ t('sh.onShelf', { n: row.onShelf }) }} · {{ t('sh.available', { n: row.available }) }}</p>
         </div>
         <input v-model.number="row.quantity" :aria-label="t('detail.quantity') + ' ' + localized(row.book, 'title')" :disabled="saving || lookup" type="number" min="1" max="9999" step="1" class="h-10 w-20 rounded-xl border border-line bg-surface px-2">
-        <button type="button" class="btn" :disabled="saving || lookup" :aria-label="t('sh.remove') + ' ' + localized(row.book, 'title')" @click="rows = rows.filter(item => item !== row)"><Icon name="x" :size="16" /></button>
+        <button type="button" class="btn" :disabled="saving || lookup" :aria-label="t('sh.remove') + ' ' + localized(row.book, 'title')" @click="rows = rows.filter(item => item !== row); if (lastScanned === row) lastScanned = null"><Icon name="x" :size="16" /></button>
       </li>
     </ul>
     <div v-if="rows.length" class="flex flex-wrap items-center justify-between gap-2">

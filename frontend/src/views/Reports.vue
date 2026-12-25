@@ -95,6 +95,22 @@ const fin = computed(() => {
 const attention = computed(() => (d.value ? ['low_stock', 'out_of_stock'].reduce((s, k) => s + kinds.value.reduce((n, x) => n + (d.value.all[x]?.[k] ?? 0), 0), 0) : null))
 const maxDaily = computed(() => Math.max(1, ...(A.value?.daily ?? []).flatMap((x) => [x.in, x.out])))
 const hasDaily = computed(() => A.value?.daily.some((x) => x.in || x.out))
+// hover / tap / arrow keys on the daily chart: one readout for the whole day (or month), both series
+const hot = ref(-1)
+const hotDay = computed(() => A.value?.daily[hot.value] ?? null)
+const tipLeft = computed(() => `${((hot.value + 0.5) / (A.value?.daily.length || 1)) * 100}%`)
+// the readout sits beside the column, never over its bars: right of it on the left half, left of it on the right half
+const tipShift = computed(() => { const n = A.value?.daily.length || 1; return (hot.value + 0.5) / n < 0.5 ? 'calc(0% + 10px)' : 'calc(-100% - 10px)' })
+function chartKey(e) {
+  const n = A.value?.daily.length ?? 0
+  if (!n) return
+  const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key]
+  if (e.key === 'Home') hot.value = 0
+  else if (e.key === 'End') hot.value = n - 1
+  else if (step) hot.value = hot.value < 0 ? n - 1 : Math.min(n - 1, Math.max(0, hot.value + step))
+  else if (e.key === 'Escape') { hot.value = -1; return } else return
+  e.preventDefault()
+}
 const seg = [['in_stock', 'bg-success', 'status.in'], ['low_stock', 'bg-warning', 'status.low'], ['out_of_stock', 'bg-danger', 'status.out'], ['not_counted', 'bg-slate-500', 'status.notCounted']]
 </script>
 
@@ -183,10 +199,21 @@ const seg = [['in_stock', 'bg-success', 'status.in'], ['low_stock', 'bg-warning'
               <span class="flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-full bg-danger"></span>{{ t('mv.statOut') }}</span>
               <span class="ml-auto">{{ t(A.byMonth ? 'rp.peakMonth' : 'rp.peak') }}: {{ num(maxDaily) }}</span>
             </div>
-            <div class="flex h-48 items-end gap-px border-b border-line" role="img" :aria-label="t('rp.dailyTitle')">
-              <div v-for="x in A.daily" :key="x.date" class="flex h-full min-w-0 flex-1 items-end justify-center gap-px" :title="`${x.label} · ${t('mv.statIn')} ${x.in} · ${t('mv.statOut')} ${x.out}`">
-                <span class="w-full max-w-3 rounded-t bg-success" :style="{ height: (x.in / maxDaily) * 100 + '%' }"></span>
-                <span class="w-full max-w-3 rounded-t bg-danger" :style="{ height: (x.out / maxDaily) * 100 + '%' }"></span>
+            <div class="relative">
+              <div class="flex h-48 items-end gap-px rounded-sm border-b border-line focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40" tabindex="0" role="group"
+                :aria-label="t('rp.chartHelp', { title: t(A.byMonth ? 'rp.monthlyTitle' : 'rp.dailyTitle') })"
+                @keydown="chartKey" @focus="hot < 0 && (hot = A.daily.length - 1)" @blur="hot = -1" @pointerleave="hot = -1">
+                <div v-for="(x, i) in A.daily" :key="x.label" class="flex h-full min-w-0 flex-1 items-end justify-center gap-px rounded-t-sm transition-colors"
+                  :class="hot === i && 'bg-ink/[0.07]'" @pointerenter="hot = i" @pointerdown="hot = i">
+                  <span class="w-full max-w-3 rounded-t bg-success" :style="{ height: (x.in / maxDaily) * 100 + '%' }"></span>
+                  <span class="w-full max-w-3 rounded-t bg-danger" :style="{ height: (x.out / maxDaily) * 100 + '%' }"></span>
+                </div>
+              </div>
+              <div v-if="hotDay" class="pointer-events-none absolute top-0 z-10 min-w-32 rounded-lg border border-line bg-surface px-3 py-2 text-xs shadow-[var(--shadow-card)]"
+                :style="{ left: tipLeft, transform: `translateX(${tipShift})` }" role="status" aria-live="polite">
+                <p class="mb-1 font-medium text-ink/70">{{ hotDay.label }}</p>
+                <p class="flex items-center gap-2"><span class="h-0.5 w-3 rounded bg-success"></span><strong class="tabular-nums text-sm">{{ num(hotDay.in) }}</strong><span class="text-ink/70">{{ t('mv.statIn') }}</span></p>
+                <p class="flex items-center gap-2"><span class="h-0.5 w-3 rounded bg-danger"></span><strong class="tabular-nums text-sm">{{ num(hotDay.out) }}</strong><span class="text-ink/70">{{ t('mv.statOut') }}</span></p>
               </div>
             </div>
             <div class="mt-1 flex justify-between text-xs text-ink/60"><span>{{ A.daily[0].label }}</span><span>{{ A.daily[Math.floor(A.daily.length / 2)].label }}</span><span>{{ A.daily[A.daily.length - 1].label }}</span></div>
