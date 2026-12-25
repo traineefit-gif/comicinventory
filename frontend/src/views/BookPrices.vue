@@ -8,7 +8,6 @@ import { localized } from '@/utils/lang.js'
 import { validPrice } from '@/utils/validation.js'
 import { user } from '@/stores/session.js'
 import { useLoader } from '@/composables/useLoader.js'
-import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import Cover from '@/components/Cover.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import Icon from '@/components/Icon.vue'
@@ -156,22 +155,6 @@ function discard() {
   say('')
 }
 
-// ---- one price for a whole series ----
-const seriesPrice = reactive({})
-const toSeries = ref(null)
-function askSeries(b) {
-  const v = String(seriesPrice[b.series_id] ?? '').trim()
-  if (!validPrice(v, MAX_PRICE) || v === '') return say(t('pr.priceInvalid'), 'err')
-  toSeries.value = { id: b.series_id, name: seriesName(b), price: Number(v), n: b.series_missing }
-}
-async function applySeries() {
-  const s = toSeries.value
-  const r = await api.setSeriesPrice({ series_id: s.id, price: s.price })
-  delete seriesPrice[s.id]
-  say(t('pr.seriesSaved', { name: s.name, n: num(r.updated), price: baht(s.price) }))
-  list.load()
-}
-
 // ---- price list import (CSV or cells pasted from Excel) ----
 const importing = ref(false)
 function imported(n, partial) {
@@ -252,12 +235,6 @@ nextTick(() => document.querySelector('[data-price-search]')?.focus())
                     <strong class="font-semibold">{{ seriesName(r.b) || '–' }}</strong>
                     <span class="ml-2 text-xs text-ink/60">{{ t('pr.seriesCount', { missing: num(r.b.series_missing), total: num(r.b.series_books) }) }}</span>
                   </p>
-                  <form v-if="r.b.series_missing" class="flex items-center gap-2" @submit.prevent="askSeries(r.b)">
-                    <label class="sr-only" :for="'sp' + r.b.series_id">{{ t('pr.seriesPrice') }}</label>
-                    <input :id="'sp' + r.b.series_id" v-model="seriesPrice[r.b.series_id]" type="text" inputmode="decimal" :placeholder="t('pr.seriesPrice')"
-                      class="h-9 w-32 rounded-lg border border-line bg-surface px-2.5 text-right tabular-nums focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30">
-                    <button type="submit" class="btn min-h-9 whitespace-nowrap px-3 text-xs" :disabled="!String(seriesPrice[r.b.series_id] ?? '').trim()">{{ t('pr.applySeries') }}</button>
-                  </form>
                 </div>
               </td>
             </tr>
@@ -314,7 +291,4 @@ nextTick(() => document.querySelector('[data-price-search]')?.focus())
   </div>
 
   <PriceImportDialog v-if="importing" @close="importing = false" @done="imported" />
-  <ConfirmDialog v-if="toSeries" tone="primary" :title="t('pr.seriesTitle')"
-    :body="t('pr.seriesBody', { name: toSeries.name, n: num(toSeries.n), price: baht(toSeries.price) })"
-    :confirm-label="t('pr.applySeries')" :error-text="t('form.saveError')" :on-confirm="applySeries" @close="toSeries = null" />
 </template>

@@ -298,22 +298,6 @@ router.post('/prices/match', async (req, res) => {
   res.json({ books })
 })
 
-// One price for a whole series: by default only the volumes that have no price yet.
-router.post('/prices/series', async (req, res) => {
-  const seriesId = toId(req.body?.series_id)
-  const price = money(req.body?.price, 9999999)
-  const onlyMissing = req.body?.only_missing !== false
-  const updated = await tx(async (c) => {
-    if (!(await c.query('SELECT 1 FROM "MD_book_sets" WHERE id = $1', [seriesId])).rowCount) throw new HttpError(404, 'series not found')
-    const r = await c.query(`WITH t AS (
-        SELECT id, price_thb FROM "MD_books" WHERE book_set_id = $1 AND ${onlyMissing ? 'price_thb IS NULL' : 'price_thb IS DISTINCT FROM $2'} FOR UPDATE
-      ), h AS (INSERT INTO "TD_price_history" (book_id, old_price, new_price) SELECT id, price_thb, $2 FROM t)
-      UPDATE "MD_books" b SET price_thb = $2 FROM t WHERE b.id = t.id`, [seriesId, price])
-    return r.rowCount
-  })
-  res.json({ updated })
-})
-
 // ---- receiving: confirm a batch (one transaction) ----
 router.post('/receive', async (req, res) => {
   const clean = receiptItems(req.body, 'book', (it) => {
