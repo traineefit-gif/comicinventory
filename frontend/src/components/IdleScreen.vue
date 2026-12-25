@@ -94,7 +94,7 @@ const date = computed(() => now.value.toLocaleDateString(locale.value, { weekday
 /* the logo is drawn for the light sidebar; make it white on the dark screen */
 .idle-logo :deep(svg) { height: 3rem; width: auto; }
 .idle-logo :deep(*) { color: #fff; }
-.idle-logo { filter: brightness(0) invert(1); opacity: 0.9; }
+.idle-logo { opacity: 0.9; } /* the mark keeps its colours; only the wordmark turns white */
 /* the clock drifts slowly so nothing stays burnt into one spot of the screen */
 .idle-drift { animation: idle-drift 60s ease-in-out infinite alternate; }
 .idle-hint { animation: idle-pulse 3s ease-in-out infinite; }

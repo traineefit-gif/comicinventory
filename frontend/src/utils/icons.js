@@ -61,8 +61,9 @@ export const flags = {
   th: `<svg viewBox="0 0 60 40" class="h-full w-full"><rect width="60" height="40" fill="#A51931"/><rect y="6.7" width="60" height="26.6" fill="#F4F5F8"/><rect y="13.3" width="60" height="13.4" fill="#2D2A4A"/></svg>`,
 }
 
+// Logo: a stack of books with a trading card behind, the two things the shop sells (same drawing as public/favicon.svg)
 export const logo = (compact) => `
   <div class="flex items-center gap-3">
-    <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#2563eb"/><path d="M8 12.5c4-1.5 8-1 12 1.5 4-2.5 8-3 12-1.5V29c-4-1.5-8-1-12 1.5C16 28 12 27.5 8 29V12.5z" fill="#fff"/><path d="M20 14v16" stroke="#2563eb" stroke-width="1.8"/></svg>
+    <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#2563eb"/><rect x="21" y="7" width="11" height="15" rx="2" fill="#f59e0b" transform="rotate(12 26.5 14.5)"/><path d="M26.5 10.6l1 2.1 2.3.3-1.7 1.6.4 2.3-2-1.1-2 1.1.4-2.3-1.7-1.6 2.3-.3z" fill="#fff" transform="rotate(12 26.5 14.5)"/><rect x="8" y="27" width="24" height="5" rx="1.5" fill="#fff"/><rect x="10" y="21.5" width="20" height="5" rx="1.5" fill="#fff" opacity=".85"/><rect x="8.5" y="16" width="18" height="5" rx="1.5" fill="#fff"/><path d="M12 18.5h8M13 24h11M11.5 29.5h14" stroke="#2563eb" stroke-width="1.4" stroke-linecap="round"/></svg>
     ${compact ? '' : '<span class="text-lg font-bold leading-tight">Comic<br>Inventory</span>'}
   </div>`
