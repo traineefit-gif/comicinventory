@@ -10,7 +10,7 @@ import { newReceipt } from '../lib/receipts.js'
 import { sameSeries } from '../lib/series-match.js'
 import { logDeletion } from '../lib/deletion-log.js'
 import { archiveItem } from '../lib/item-archive.js'
-import { isbnChecksumOk } from '../lib/isbn.js'
+import { isbnChecksumOk, isbnTwin } from '../lib/isbn.js'
 import { coverPrices } from '../lib/list-price.js'
 
 const ISBN_RE = /^([0-9]{13}|[0-9]{9}[0-9X])$/ // same rule as the books table
@@ -277,6 +277,25 @@ router.post('/prices', async (req, res) => {
     return n
   })
   res.json({ updated })
+})
+
+// Price list import, step 1: which books do these ISBNs name? Either ISBN form matches (10 or 13 digits).
+// Returns { books: { <isbn as sent>: { id, isbn, titles, series titles, price, cost } } }; ISBNs not in stock are left out.
+router.post('/prices/match', async (req, res) => {
+  const list = req.body?.isbns
+  if (!Array.isArray(list) || !list.length || list.length > 10000) throw new HttpError(400, 'isbns must be 1-10000 ISBNs')
+  const sent = [...new Set(list.map((x) => optIsbn(x)).filter(Boolean))]
+  const lookFor = [...new Set(sent.flatMap((x) => [x, isbnTwin(x)]).filter(Boolean))]
+  const { rows } = await query(`SELECT b.id, b.isbn, b.volume_label, b.title_th, b.title_en, b.title_jp, b.price_thb AS price, b.cost_thb AS cost,
+      s.title_th AS series_th, s.title_en AS series_en, s.title_jp AS series_jp
+    FROM "MD_books" b LEFT JOIN "MD_book_sets" s ON s.id = b.book_set_id WHERE b.isbn = ANY($1::text[])`, [lookFor])
+  const byIsbn = new Map(rows.map((r) => [r.isbn, r]))
+  const books = {}
+  for (const x of sent) {
+    const b = byIsbn.get(x) ?? byIsbn.get(isbnTwin(x))
+    if (b) books[x] = b
+  }
+  res.json({ books })
 })
 
 // One price for a whole series: by default only the volumes that have no price yet.

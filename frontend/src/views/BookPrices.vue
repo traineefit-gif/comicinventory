@@ -13,6 +13,7 @@ import Cover from '@/components/Cover.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import Icon from '@/components/Icon.vue'
 import PageBanner from '@/components/PageBanner.vue'
+import PriceImportDialog from '@/components/PriceImportDialog.vue'
 import Pager from '@/components/Pager.vue'
 import StateBox from '@/components/StateBox.vue'
 
@@ -171,6 +172,14 @@ async function applySeries() {
   list.load()
 }
 
+// ---- price list import (CSV or cells pasted from Excel) ----
+const importing = ref(false)
+function imported(n, partial) {
+  if (!partial) importing.value = false
+  say(t('imp.done', { n: num(n) }))
+  list.load()
+}
+
 // typed prices that are not saved yet: ask before leaving the page or closing the tab
 const onUnload = (e) => { if (dirty.value.length) e.preventDefault() }
 onMounted(() => window.addEventListener('beforeunload', onUnload))
@@ -188,7 +197,8 @@ nextTick(() => document.querySelector('[data-price-search]')?.focus())
         class="min-h-9 rounded-lg px-3.5 text-sm font-semibold" :class="f.missing === on ? 'bg-surface text-primary shadow-sm' : 'text-ink/70 hover:text-ink'"
         @click="f.missing = on; refilter()">{{ t(label) }} <span class="tabular-nums text-ink/60">{{ num(n) }}</span></button>
     </div>
-    <label class="relative ml-auto w-full sm:w-80">
+    <button type="button" class="btn min-h-10 sm:ml-auto" @click="importing = true"><Icon name="upload" :size="16" />{{ t('imp.open') }}</button>
+    <label class="relative w-full sm:w-80">
       <span class="sr-only">{{ t('pr.search') }}</span>
       <Icon name="search" :size="16" class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink/50" />
       <input v-model="f.search" data-price-search type="search" maxlength="100" :placeholder="t('pr.search')" class="h-10 w-full rounded-xl border border-line bg-surface pl-9 pr-3 text-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30" @input="onSearch">
@@ -303,6 +313,7 @@ nextTick(() => document.querySelector('[data-price-search]')?.focus())
     <button type="button" class="btn btn-primary" :disabled="saving || hasInvalid" @click="saveAll"><Icon name="check" :size="16" />{{ t('pr.save') }}</button>
   </div>
 
+  <PriceImportDialog v-if="importing" @close="importing = false" @done="imported" />
   <ConfirmDialog v-if="toSeries" tone="primary" :title="t('pr.seriesTitle')"
     :body="t('pr.seriesBody', { name: toSeries.name, n: num(toSeries.n), price: baht(toSeries.price) })"
     :confirm-label="t('pr.applySeries')" :error-text="t('form.saveError')" :on-confirm="applySeries" @close="toSeries = null" />

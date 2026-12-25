@@ -57,6 +57,7 @@ export const api = {
   shopeeOrders: (params, signal) => request('/shopee/orders?' + new URLSearchParams(params), { signal }),
   bookPricing: (params, signal) => request('/books/pricing?' + new URLSearchParams(params), { signal }),
   saveBookPrices: (items) => request('/books/prices', { method: 'POST', body: JSON.stringify({ items }) }),
+  matchPrices: (isbns) => request('/books/prices/match', { method: 'POST', body: JSON.stringify({ isbns }) }),
   setSeriesPrice: (body) => request('/books/prices/series', { method: 'POST', body: JSON.stringify(body) }),
   priceFormula: () => request('/books/price-formula'),
   savePriceFormula: (body) => request('/books/price-formula', { method: 'PUT', body: JSON.stringify(body) }),
