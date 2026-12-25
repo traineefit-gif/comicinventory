@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { query } from '../db.js'
 import { HttpError, likeOf, paging } from '../lib/http.js'
+import { namesForNickname, staffNicknames, withNickname } from '../lib/staff-nicknames.js'
 
 export const router = Router()
 
@@ -133,10 +134,15 @@ router.get('/', async (req, res) => {
     add('activity = ?', activity)
   }
   const term = String(req.query.search ?? '').trim()
-  if (term) { params.push(likeOf(term)); where.push(`(name ILIKE $${params.length} OR title_jp ILIKE $${params.length} OR title_th ILIKE $${params.length} OR note ILIKE $${params.length} OR operator ILIKE $${params.length})`) }
+  const nicks = await staffNicknames()
+  if (term) {
+    params.push(likeOf(term)); const n = params.length
+    params.push(namesForNickname(nicks, term))
+    where.push(`(name ILIKE $${n} OR title_jp ILIKE $${n} OR title_th ILIKE $${n} OR note ILIKE $${n} OR operator ILIKE $${n} OR operator = ANY($${n + 1}::text[]))`)
+  }
   const w = where.join(' AND ')
   const total = (await query(`SELECT count(*)::int AS n FROM (${MOVES}) x WHERE ${w}`, params)).rows[0].n
   const { rows } = await query(`SELECT * FROM (${MOVES}) x WHERE ${w} ORDER BY at DESC, id DESC LIMIT ${limit} OFFSET ${offset}`, params)
   const cats = await query(`SELECT DISTINCT category FROM (${MOVES}) x ORDER BY category`)
-  res.json({ items: rows, total, categories: cats.rows.map((r) => r.category) })
+  res.json({ items: rows.map((r) => withNickname(nicks, r, 'operator')), total, categories: cats.rows.map((r) => r.category) })
 })

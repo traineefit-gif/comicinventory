@@ -92,7 +92,7 @@ function askRestore(d) { restoreError.value = ''; done.value = ''; toRestore.val
         <tbody class="divide-y divide-line">
           <tr v-for="d in items" :key="d.id" class="align-middle">
             <td class="whitespace-nowrap px-4 py-3 tabular-nums text-ink/80">{{ fmtDateTime(d.deleted_at) }}</td>
-            <td class="px-4 py-3"><span class="inline-flex items-center gap-1.5 font-semibold"><Icon name="user" :size="15" class="text-primary" />{{ d.deleted_by }}</span></td>
+            <td class="whitespace-nowrap px-4 py-3"><span class="inline-flex items-center gap-2" :title="d.deleted_by_name"><span aria-hidden="true" class="flex h-6 w-6 items-center justify-center rounded-full bg-secondary text-xs font-bold text-primary">{{ d.deleted_by?.[0] ?? '?' }}</span>{{ d.deleted_by }}</span></td>
             <td class="px-4 py-3">
               <div class="flex min-w-0 items-center gap-3">
                 <Cover :src="d.cover_url" :title="d.name" :kind="d.item_type === 'card' ? 'cards' : 'books'" class="h-12 w-9 shrink-0 rounded-md" />
@@ -111,7 +111,7 @@ function askRestore(d) { restoreError.value = ''; done.value = ''; toRestore.val
             <td class="px-4 py-3 text-right">
               <p v-if="d.restored_at" class="text-xs text-ink/70">
                 <span class="inline-flex items-center gap-1 rounded-full bg-success/10 px-2 py-0.5 font-semibold text-success"><Icon name="check" :size="13" />{{ t('del.restored') }}</span>
-                <span class="mt-1 block whitespace-nowrap">{{ d.restored_by }} · {{ fmtDateTime(d.restored_at) }}</span>
+                <span class="mt-1 block whitespace-nowrap" :title="d.restored_by_name">{{ d.restored_by }} · {{ fmtDateTime(d.restored_at) }}</span>
               </p>
               <button v-else type="button" class="btn min-h-9 px-3 text-sm" @click="askRestore(d)"><Icon name="history" :size="15" />{{ t('del.restore') }}</button>
             </td>

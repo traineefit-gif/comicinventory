@@ -2,6 +2,7 @@ import { Router } from 'express'
 import { query, tx } from '../db.js'
 import { HttpError, likeOf, paging, toId } from '../lib/http.js'
 import { restoreItem } from '../lib/item-archive.js'
+import { namesForNickname, staffNicknames, withNickname } from '../lib/staff-nicknames.js'
 
 export const router = Router()
 
@@ -13,7 +14,12 @@ router.get('/', async (req, res) => {
   const add = (sql, v) => { params.push(v); where.push(sql.replaceAll('?', `$${params.length}`)) }
   if (req.query.item_type === 'book' || req.query.item_type === 'card') add('item_type = ?', req.query.item_type)
   const search = typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 100) : ''
-  if (search) add("(name ILIKE ? OR coalesce(code, '') ILIKE ? OR deleted_by ILIKE ?)", likeOf(search))
+  const nicks = await staffNicknames()
+  if (search) {
+    add("(name ILIKE ? OR coalesce(code, '') ILIKE ? OR deleted_by ILIKE ?", likeOf(search))
+    params.push(namesForNickname(nicks, search))
+    where[where.length - 1] += ` OR deleted_by = ANY($${params.length}::text[]))`
+  }
   const w = where.length ? 'WHERE ' + where.join(' AND ') : ''
   const [rows, total] = await Promise.all([
     query(`SELECT id, item_type, item_id, name, code, quantity, locations, movements, snapshot->>'cover_url' AS cover_url, deleted_by, deleted_at,
@@ -21,7 +27,7 @@ router.get('/', async (req, res) => {
              FROM "TD_deletion_log" ${w} ORDER BY deleted_at DESC, id DESC LIMIT ${limit} OFFSET ${offset}`, params),
     query(`SELECT count(*)::int AS n FROM "TD_deletion_log" ${w}`, params),
   ])
-  res.json({ items: rows.rows, total: total.rows[0].n })
+  res.json({ items: rows.rows.map((r) => withNickname(nicks, r, 'deleted_by', 'restored_by')), total: total.rows[0].n })
 })
 
 // Put a deleted book or card back, with the stock and history the delete removed (migration 014 marks the line).

@@ -132,7 +132,7 @@ const dateCls = 'h-10 rounded-xl border border-line bg-surface px-3 text-sm focu
               <td class="px-4 py-3"><span v-if="m.quantity == null" class="text-ink/60">–</span><span v-else class="font-semibold" :class="!isOutgoing(m) ? 'text-success' : 'text-danger'">{{ !isOutgoing(m) ? '+' : '−' }}{{ Math.abs(m.quantity) }}</span></td>
               <td v-if="f.activity === 'issue'" class="whitespace-nowrap px-4 py-3 text-ink/80">{{ ISSUE_CHANNELS[m.issue_channel] ?? t('is.channelNone') }}</td>
               <td class="px-4 py-3 text-ink/80">{{ m.note }}</td>
-              <td class="whitespace-nowrap px-4 py-3"><span class="inline-flex items-center gap-2"><span class="flex h-6 w-6 items-center justify-center rounded-full bg-secondary text-xs font-bold text-primary">{{ m.operator[0] ?? '?' }}</span>{{ m.operator }}</span></td>
+              <td class="whitespace-nowrap px-4 py-3"><span class="inline-flex items-center gap-2" :title="m.operator_name"><span aria-hidden="true" class="flex h-6 w-6 items-center justify-center rounded-full bg-secondary text-xs font-bold text-primary">{{ m.operator[0] ?? '?' }}</span>{{ m.operator }}</span></td>
               <td class="px-4 py-2"><button type="button" class="btn !min-h-9 whitespace-nowrap !px-3 !text-[13px]" @click="detail = m">{{ t('action.detail') }}<Icon name="chevronRight" :size="14" /></button></td>
             </tr>
           </tbody>
@@ -154,7 +154,7 @@ const dateCls = 'h-10 rounded-xl border border-line bg-surface px-3 text-sm focu
         <DetailRow :label="t('mv.colQty')"><span v-if="detail.quantity == null" class="text-ink/60">–</span><span v-else :class="!isOutgoing(detail) ? 'text-success' : 'text-danger'">{{ !isOutgoing(detail) ? '+' : '−' }}{{ Math.abs(detail.quantity) }}</span></DetailRow>
         <DetailRow :label="t('mv.colNote')">{{ detail.note }}</DetailRow>
         <DetailRow v-if="detail.activity === 'issue'" :label="t('is.channel')">{{ ISSUE_CHANNELS[detail.issue_channel] ?? t('is.channelNone') }}</DetailRow>
-        <DetailRow :label="t('mv.colBy')">{{ detail.operator }}</DetailRow>
+        <DetailRow :label="t('mv.colBy')">{{ detail.operator }}<span v-if="detail.operator_name && detail.operator_name !== detail.operator" class="text-ink/60"> · {{ detail.operator_name }}</span></DetailRow>
       </dl>
       <div class="mt-5 flex justify-end"><button type="button" class="btn btn-primary" data-autofocus @click="detail = null">{{ t('action.close') }}</button></div>
     </div>
