@@ -112,6 +112,31 @@ function chartKey(e) {
   e.preventDefault()
 }
 const seg = [['in_stock', 'bg-success', 'status.in'], ['low_stock', 'bg-warning', 'status.low'], ['out_of_stock', 'bg-danger', 'status.out'], ['not_counted', 'bg-slate-500', 'status.notCounted']]
+// stock bars: point at a segment (or its legend entry, or arrow through it) to see its count and share
+const stockHot = ref(null) // { label: kind label, key: segment key }
+const segParts = (s) => { let at = 0; return seg.filter(([k]) => s?.[k]).map(([k, c, l]) => { const w = s[k] / s.total; const part = { k, c, l, n: s[k], from: at, w }; at += w; return part }) }
+function stockPoint(e, label, s) {
+  const r = e.currentTarget.getBoundingClientRect()
+  const x = (e.clientX - r.left) / r.width
+  const part = segParts(s).find((p) => x < p.from + p.w) ?? segParts(s).at(-1)
+  stockHot.value = part ? { label, key: part.k } : null
+}
+function stockKey(e, label, s) {
+  const parts = segParts(s)
+  const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key]
+  if (e.key === 'Escape') { stockHot.value = null; return }
+  if (!step || !parts.length) return
+  e.preventDefault()
+  const i = stockHot.value?.label === label ? parts.findIndex((p) => p.k === stockHot.value.key) : -1
+  stockHot.value = { label, key: parts[(i + step + parts.length) % parts.length].k }
+}
+const stockTip = (label, s) => {
+  if (stockHot.value?.label !== label) return null
+  const p = segParts(s).find((x) => x.k === stockHot.value.key)
+  if (!p) return null
+  const mid = p.from + p.w / 2
+  return { ...p, pct: Math.round(p.w * 1000) / 10, left: mid * 100 + '%', shift: mid < 0.15 ? '0%' : mid > 0.85 ? '-100%' : '-50%' }
+}
 </script>
 
 <template>
@@ -224,11 +249,24 @@ const seg = [['in_stock', 'bg-success', 'status.in'], ['low_stock', 'bg-warning'
           <div class="space-y-5">
             <div v-for="[label, s] in kinds.map((k) => [t('sum.' + k), d.all[k]])" :key="label">
               <div class="mb-1.5 flex justify-between text-sm"><span class="font-semibold">{{ label }}</span><span class="text-ink/70">{{ num(s?.total) }} {{ t('unit.items') }}</span></div>
-              <div v-if="s?.total" class="flex h-4 overflow-hidden rounded-full bg-secondary" role="img" :aria-label="label">
-                <template v-for="[k, c, l] in seg" :key="k"><span v-if="s[k]" :class="c" :style="{ width: (s[k] / s.total) * 100 + '%' }" :title="`${t(l)}: ${s[k]}`"></span></template>
+              <div v-if="s?.total" class="relative">
+                <!-- the hit area is taller than the 16px bar, and a sliver of a segment is found by where the pointer is -->
+                <div class="-my-1.5 rounded-full py-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40" tabindex="0" role="group"
+                  :aria-label="t('rp.stockHelp', { label })" @pointermove="stockPoint($event, label, s)" @pointerdown="stockPoint($event, label, s)"
+                  @pointerleave="stockHot = null" @keydown="stockKey($event, label, s)" @blur="stockHot = null">
+                  <div class="flex h-4 gap-0.5 overflow-hidden rounded-full bg-secondary">
+                    <span v-for="p in segParts(s)" :key="p.k" class="transition-opacity" :class="[p.c, stockHot?.label === label && stockHot.key !== p.k && 'opacity-35']" :style="{ width: p.w * 100 + '%' }"></span>
+                  </div>
+                </div>
+                <div v-if="stockTip(label, s)" class="pointer-events-none absolute top-full z-10 mt-2 whitespace-nowrap rounded-lg border border-line bg-surface px-3 py-2 text-xs shadow-[var(--shadow-card)]"
+                  :style="{ left: stockTip(label, s).left, transform: `translateX(${stockTip(label, s).shift})` }" role="status" aria-live="polite">
+                  <p class="flex items-center gap-2"><span class="h-0.5 w-3 rounded" :class="stockTip(label, s).c"></span><span class="text-ink/70">{{ t(stockTip(label, s).l) }}</span></p>
+                  <p class="mt-0.5"><strong class="text-sm tabular-nums">{{ num(stockTip(label, s).n) }}</strong> {{ t('unit.items') }} <span class="text-ink/60">· {{ stockTip(label, s).pct }}%</span></p>
+                </div>
               </div>
               <div v-else class="h-4 rounded-full bg-secondary"></div>
-              <ul class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink/80"><li v-for="[k, c, l] in seg" :key="k" class="flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-full" :class="c"></span>{{ t(l) }} {{ num(s?.[k]) }}</li></ul>
+              <ul class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink/80"><li v-for="[k, c, l] in seg" :key="k" class="flex items-center gap-1.5 rounded"
+                :class="stockHot?.label === label && stockHot.key === k && 'font-semibold text-ink'" @pointerenter="s?.[k] && (stockHot = { label, key: k })" @pointerleave="stockHot = null"><span class="h-2.5 w-2.5 rounded-full" :class="c"></span>{{ t(l) }} {{ num(s?.[k]) }}</li></ul>
             </div>
           </div>
         </section>
