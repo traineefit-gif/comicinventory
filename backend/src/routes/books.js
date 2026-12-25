@@ -205,6 +205,37 @@ router.get('/pricing', async (req, res) => {
   res.json({ items: list.rows, total: missing ? c.missing : c.all, counts: c })
 })
 
+// The shop's formula for suggested prices (cover yen x rate, rounded up to step baht), the same on every device.
+// Until migration 016 has run there is no settings table: everyone gets the default and saving says so.
+const FORMULA_KEY = 'book_price_formula'
+const FORMULA_DEFAULT = { rate: 0.3, step: 5 }
+const FORMULA_STEPS = [1, 5, 10]
+router.get('/price-formula', async (_req, res) => {
+  try {
+    const r = (await query('SELECT value, updated_by, updated_at FROM "SYS_settings" WHERE key = $1', [FORMULA_KEY])).rows[0]
+    res.json(r ? { ...FORMULA_DEFAULT, ...r.value, updated_by: r.updated_by, updated_at: r.updated_at } : { ...FORMULA_DEFAULT, updated_by: null, updated_at: null })
+  } catch (e) {
+    if (e.code !== '42P01') throw e
+    res.json({ ...FORMULA_DEFAULT, updated_by: null, updated_at: null })
+  }
+})
+router.put('/price-formula', async (req, res) => {
+  if (req.user.role !== 'admin') throw new HttpError(403, 'forbidden')
+  const rate = numeric(req.body?.rate)
+  const step = numeric(req.body?.step)
+  if (!(rate > 0 && rate <= 99) || Number(rate.toFixed(3)) !== rate) throw new HttpError(400, 'rate must be above 0 and at most 99, 3 decimals')
+  if (!FORMULA_STEPS.includes(step)) throw new HttpError(400, 'step must be 1, 5 or 10')
+  try {
+    const r = (await query(`INSERT INTO "SYS_settings" (key, value, updated_by) VALUES ($1, $2, $3)
+      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = CURRENT_TIMESTAMP
+      RETURNING value, updated_by, updated_at`, [FORMULA_KEY, { rate, step }, req.user.name])).rows[0]
+    res.json({ ...r.value, updated_by: r.updated_by, updated_at: r.updated_at })
+  } catch (e) {
+    if (e.code === '42P01') throw new HttpError(503, 'migration required')
+    throw e
+  }
+})
+
 // Japanese cover prices (yen) for books on the pricing page, by book id: a hint for the price, never saved.
 router.get('/cover-prices', async (req, res) => {
   const ids = [...new Set(String(req.query.ids ?? '').split(',').filter(Boolean).map(toId))]

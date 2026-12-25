@@ -3,10 +3,10 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { onBeforeRouteLeave } from 'vue-router'
 import { api } from '@/api'
 import { t } from '@/i18n'
-import { baht, num } from '@/utils/format.js'
+import { baht, fmtDateTime, num } from '@/utils/format.js'
 import { localized } from '@/utils/lang.js'
 import { validPrice } from '@/utils/validation.js'
-import { preference, setPreference } from '@/utils/preferences.js'
+import { user } from '@/stores/session.js'
 import { useLoader } from '@/composables/useLoader.js'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import Cover from '@/components/Cover.vue'
@@ -97,10 +97,28 @@ async function saveAll() {
 }
 // ---- suggested price from the Japanese cover price (openBD, yen before tax): cover × rate, rounded up ----
 const STEPS = [1, 5, 10]
-const saved = (() => { try { return JSON.parse(preference('pr.formula') ?? 'null') } catch { return null } })()
-const formula = reactive({ rate: String(saved?.rate ?? 0.3), step: STEPS.includes(saved?.step) ? saved.step : 5 })
+// the formula is the shop's (GET/PUT /books/price-formula): staff see it, an admin can try another and save it for everyone
+const isAdmin = computed(() => user.value?.role === 'admin')
+const shopFormula = ref({ rate: 0.3, step: 5, updated_by: null, updated_at: null })
+const formula = reactive({ rate: '0.3', step: 5 })
 const rateOk = computed(() => /^\d{1,2}(\.\d{1,3})?$/.test(formula.rate.trim()) && Number(formula.rate) > 0)
-watch(formula, () => { if (rateOk.value) setPreference('pr.formula', JSON.stringify({ rate: Number(formula.rate), step: formula.step })) })
+const formulaChanged = computed(() => Number(formula.rate) !== shopFormula.value.rate || formula.step !== shopFormula.value.step)
+const formulaSaving = ref(false)
+function useShopFormula(f) {
+  shopFormula.value = f
+  Object.assign(formula, { rate: String(f.rate), step: STEPS.includes(f.step) ? f.step : 5 })
+}
+api.priceFormula().then(useShopFormula).catch(() => { /* keep the default */ })
+async function saveFormula() {
+  if (!rateOk.value || !formulaChanged.value) return
+  formulaSaving.value = true
+  try {
+    useShopFormula(await api.savePriceFormula({ rate: Number(formula.rate), step: formula.step }))
+    say(t('pr.formulaSaved'))
+  } catch {
+    say(t('form.saveError'), 'err')
+  } finally { formulaSaving.value = false }
+}
 const yen = reactive({})
 let coverCtrl
 watch(items, async (list) => {
@@ -178,16 +196,22 @@ nextTick(() => document.querySelector('[data-price-search]')?.focus())
   </div>
 
   <div class="card flex flex-wrap items-center gap-x-2 gap-y-2 p-3 text-sm">
-    <label for="pr-rate" class="font-medium">{{ t('pr.formula') }}</label>
-    <input id="pr-rate" v-model="formula.rate" type="text" inputmode="decimal" maxlength="6" :aria-invalid="!rateOk"
-      class="h-9 w-20 rounded-lg border bg-surface px-2.5 text-right tabular-nums focus:outline-none focus:ring-2"
-      :class="rateOk ? 'border-line focus:border-primary focus:ring-primary/30' : 'border-danger focus:ring-danger/30'">
-    <label for="pr-step">{{ t('pr.roundUp') }}</label>
-    <select id="pr-step" v-model.number="formula.step" class="h-9 rounded-lg border border-line bg-surface px-2 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30">
-      <option v-for="s in STEPS" :key="s" :value="s">{{ t('pr.stepBaht', { n: s }) }}</option>
-    </select>
+    <template v-if="isAdmin">
+      <label for="pr-rate" class="font-medium">{{ t('pr.formula') }}</label>
+      <input id="pr-rate" v-model="formula.rate" type="text" inputmode="decimal" maxlength="6" :aria-invalid="!rateOk"
+        class="h-9 w-20 rounded-lg border bg-surface px-2.5 text-right tabular-nums focus:outline-none focus:ring-2"
+        :class="rateOk ? 'border-line focus:border-primary focus:ring-primary/30' : 'border-danger focus:ring-danger/30'">
+      <label for="pr-step">{{ t('pr.roundUp') }}</label>
+      <select id="pr-step" v-model.number="formula.step" class="h-9 rounded-lg border border-line bg-surface px-2 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30">
+        <option v-for="s in STEPS" :key="s" :value="s">{{ t('pr.stepBaht', { n: s }) }}</option>
+      </select>
+      <button v-if="formulaChanged" type="button" class="btn min-h-9 px-3 text-xs" :disabled="!rateOk || formulaSaving" @click="saveFormula">{{ t('pr.saveFormula') }}</button>
+    </template>
+    <p v-else class="font-medium">{{ t('pr.formula') }} <span class="tabular-nums">{{ shopFormula.rate }}</span> {{ t('pr.roundUp') }} {{ t('pr.stepBaht', { n: shopFormula.step }) }}</p>
     <button type="button" class="btn min-h-9 px-3 text-xs sm:ml-auto" :disabled="!canFill" @click="fillPage">{{ t('pr.fillPage') }}</button>
-    <p class="w-full text-xs text-ink/60">{{ t('pr.formulaNote') }}</p>
+    <p class="w-full text-xs text-ink/60">{{ t('pr.formulaNote') }}
+      <span v-if="isAdmin && formulaChanged" class="font-medium text-warning">{{ t('pr.formulaTrying') }}</span>
+      <span v-else-if="shopFormula.updated_at">{{ t('pr.formulaBy', { name: shopFormula.updated_by || '–', at: fmtDateTime(shopFormula.updated_at) }) }}</span></p>
   </div>
 
   <p v-if="message.text" role="status" class="rounded-xl px-4 py-3 text-sm font-medium" :class="message.tone === 'err' ? 'bg-danger-soft text-danger' : 'bg-success/10 text-success'">{{ message.text }}</p>

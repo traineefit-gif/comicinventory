@@ -36,6 +36,8 @@ GRANT SELECT, INSERT ON "MD_book_sets", "TD_stock_receipts", "TD_card_price_asse
 GRANT UPDATE (restored_by, restored_at) ON "TD_deletion_log" TO inventory_runtime; -- restore marks the line
 -- Shopee orders are upserted (INSERT ... ON CONFLICT DO UPDATE needs UPDATE)
 GRANT SELECT, INSERT, UPDATE ON "TD_shopee_orders" TO inventory_runtime;
+-- shop settings are upserted by admins (PUT /api/books/price-formula)
+GRANT SELECT, INSERT, UPDATE ON "SYS_settings" TO inventory_runtime;
 
 -- one permissive policy per RLS table, for this role only (other roles such as anon stay locked out)
 DO $$
@@ -43,7 +45,7 @@ DECLARE t text;
 BEGIN
   FOREACH t IN ARRAY ARRAY['MD_books', 'MD_book_sets', 'MD_cards', 'MD_card_sets', 'MD_locations', 'TD_book_inventory',
     'TD_stock_movements', 'TD_stock_receipts', 'TD_stock_receipt_items', 'TD_price_history', 'TD_card_price_assessments',
-    'TD_deletion_log', 'TD_shopee_orders', 'TD_shopee_emails', 'SYS_sessions', 'SYS_login_challenges', 'SYS_rate_limits']
+    'TD_deletion_log', 'TD_shopee_orders', 'TD_shopee_emails', 'SYS_sessions', 'SYS_login_challenges', 'SYS_rate_limits', 'SYS_settings']
   LOOP
     EXECUTE format('DROP POLICY IF EXISTS inventory_runtime_all ON "DB_comic_inventory".%I', t);
     EXECUTE format('CREATE POLICY inventory_runtime_all ON "DB_comic_inventory".%I FOR ALL TO inventory_runtime USING (true) WITH CHECK (true)', t);
