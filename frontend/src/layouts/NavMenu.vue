@@ -76,7 +76,7 @@ const roleLabel = computed(() => props.jobTitle || (props.role ? t(props.role ==
       </div>
       <button type="button" class="logout-btn flex min-h-10 w-full items-center justify-center gap-2 rounded-xl border border-line text-sm font-semibold"
         :class="collapsed ? '!min-h-9 !w-9' : ''" :aria-label="t('auth.logout')" :title="t('auth.logout')"
-        :disabled="loggingOut" @click="$emit('logout')">
+        :disabled="loggingOut" :aria-busy="loggingOut" @click="$emit('logout')">
         <Icon name="logout" :size="16" /><span v-if="!collapsed">{{ t('auth.logout') }}</span>
       </button>
       <p v-if="logoutError" role="alert" class="text-xs text-danger" :class="{ 'sr-only': collapsed }">{{ t('state.errorBody') }}</p>

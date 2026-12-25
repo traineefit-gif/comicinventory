@@ -88,7 +88,12 @@ onUnmounted(() => {
 
 <template>
   <MainLayout v-if="user">
-    <RouterView :key="$route.path" />
+    <!-- only the page content transitions; the old page leaves at once so nothing waits (out-in avoids overlap) -->
+    <RouterView v-slot="{ Component, route }">
+      <Transition name="page" mode="out-in">
+        <div :key="route.path" class="space-y-4"><component :is="Component" /></div>
+      </Transition>
+    </RouterView>
   </MainLayout>
   <main v-else class="grid min-h-screen place-items-center p-4">
     <section class="card w-full max-w-sm space-y-4 p-5">
@@ -108,7 +113,7 @@ onUnmounted(() => {
           <input v-model="key" type="password" autocomplete="current-password" required maxlength="128"
             class="mt-2 h-11 w-full rounded-xl border border-line bg-surface px-3">
         </label>
-        <button class="btn btn-primary w-full" :disabled="busy">{{ t(busy ? 'state.loading' : 'auth.login') }}</button>
+        <button class="btn btn-primary w-full" :disabled="busy" :aria-busy="busy">{{ t(busy ? 'state.loading' : 'auth.login') }}</button>
       </form>
       <p v-else-if="busy" role="status" class="text-sm text-muted">{{ t('state.loading') }}</p>
       <p v-else-if="config" role="status" class="text-sm text-muted">{{ t('auth.setupRequired') }}</p>

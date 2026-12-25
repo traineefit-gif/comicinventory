@@ -210,7 +210,7 @@ const INP = 'h-10 w-16 rounded-xl border border-line bg-surface px-1 text-center
         <span v-if="counts"><b class="text-lg text-ink">{{ num(counts.all - counts.not_counted) }}</b> / {{ num(counts.all) }} {{ t('unit.items') }} ({{ progress }}%)</span>
       </p>
       <div class="mt-2 h-3 overflow-hidden rounded-full bg-secondary" role="progressbar" :aria-valuenow="progress" aria-valuemin="0" aria-valuemax="100" :aria-label="t('ct.progress')">
-        <div class="h-full rounded-full bg-primary transition-all" :style="{ width: progress + '%' }"></div>
+        <div class="bar-width h-full rounded-full bg-primary" :style="{ width: progress + '%' }"></div>
       </div>
       <p v-if="counts" class="mt-2 text-xs text-ink/60">{{ t('ct.left', { n: num(counts.not_counted) }) }}</p>
     </div>

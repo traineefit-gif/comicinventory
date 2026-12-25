@@ -32,6 +32,7 @@ watch(() => route.path, () => { drawer.value = false })
       <div class="h-full lg:hidden"><NavMenu collapsed :operator="name" :job-title="user.jobTitle" :role="user.role" :logging-out="loggingOut" :logout-error="logoutError" @logout="logout" /></div>
     </aside>
 
+    <Transition name="drawer">
     <div v-if="drawer" class="drawer fixed inset-0 z-40 md:!hidden">
       <div class="absolute inset-0 bg-ink/40" @click="drawer = false"></div>
       <aside class="relative h-full w-64 max-w-[85%] bg-surface shadow-xl">
@@ -39,6 +40,7 @@ watch(() => route.path, () => { drawer.value = false })
         <NavMenu :operator="name" :job-title="user.jobTitle" :role="user.role" :logging-out="loggingOut" :logout-error="logoutError" @logout="logout" />
       </aside>
     </div>
+    </Transition>
 
     <div class="md:pl-[5.25rem] lg:pl-[16.25rem]">
       <header class="mx-auto flex max-w-[1480px] flex-wrap items-center gap-2.5 px-4 pt-3 sm:px-5">

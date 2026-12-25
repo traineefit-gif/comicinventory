@@ -114,7 +114,7 @@ onBeforeUnmount(() => ctrl.abort())
             <p class="text-xs text-ink/60">{{ t('ld.usage') }}</p>
           </div>
         </div>
-        <div class="h-2.5 overflow-hidden rounded-full bg-secondary" role="presentation"><div class="h-full rounded-full bg-primary" :style="{ width: percent + '%' }"></div></div>
+        <div class="h-2.5 overflow-hidden rounded-full bg-secondary" role="presentation"><div class="grow-x bar-width h-full rounded-full bg-primary" :style="{ width: percent + '%' }"></div></div>
 
         <div>
           <h3 class="mb-3 flex items-center gap-2 font-semibold"><Icon name="list" :size="18" class="text-primary" />{{ t('ld.onShelf') }}</h3>

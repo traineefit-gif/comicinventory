@@ -214,7 +214,7 @@ const stockTip = (label, s) => {
     </section>
     <div v-if="loading" class="card skeleton h-64"></div>
     <template v-else>
-      <div class="grid gap-5 lg:grid-cols-3">
+      <div class="fade-in grid gap-5 lg:grid-cols-3">
         <section class="card p-5 lg:col-span-2">
           <h2 class="mb-4 text-base font-bold">{{ t(A?.byMonth ? 'rp.monthlyTitle' : 'rp.dailyTitle') }}</h2>
           <p v-if="!hasDaily" class="py-8 text-center text-sm text-ink/60">{{ t('rp.noData') }}</p>
@@ -230,11 +230,11 @@ const stockTip = (label, s) => {
                 @keydown="chartKey" @focus="hot < 0 && (hot = A.daily.length - 1)" @blur="hot = -1" @pointerleave="hot = -1">
                 <div v-for="(x, i) in A.daily" :key="x.label" class="flex h-full min-w-0 flex-1 items-end justify-center gap-px rounded-t-sm transition-colors"
                   :class="hot === i && 'bg-ink/[0.07]'" @pointerenter="hot = i" @pointerdown="hot = i">
-                  <span class="w-full max-w-3 rounded-t bg-success" :style="{ height: (x.in / maxDaily) * 100 + '%' }"></span>
-                  <span class="w-full max-w-3 rounded-t bg-danger" :style="{ height: (x.out / maxDaily) * 100 + '%' }"></span>
+                  <span class="grow-y w-full max-w-3 rounded-t bg-success" :style="{ height: (x.in / maxDaily) * 100 + '%' }"></span>
+                  <span class="grow-y w-full max-w-3 rounded-t bg-danger" :style="{ height: (x.out / maxDaily) * 100 + '%' }"></span>
                 </div>
               </div>
-              <div v-if="hotDay" class="pointer-events-none absolute top-0 z-10 min-w-32 rounded-lg border border-line bg-surface px-3 py-2 text-xs shadow-[var(--shadow-card)]"
+              <div v-if="hotDay" class="tip-in pointer-events-none absolute top-0 z-10 min-w-32 rounded-lg border border-line bg-surface px-3 py-2 text-xs shadow-[var(--shadow-card)]"
                 :style="{ left: tipLeft, transform: `translateX(${tipShift})` }" role="status" aria-live="polite">
                 <p class="mb-1 font-medium text-ink/70">{{ hotDay.label }}</p>
                 <p class="flex items-center gap-2"><span class="h-0.5 w-3 rounded bg-success"></span><strong class="tabular-nums text-sm">{{ num(hotDay.in) }}</strong><span class="text-ink/70">{{ t('mv.statIn') }}</span></p>
@@ -254,11 +254,11 @@ const stockTip = (label, s) => {
                 <div class="-my-1.5 rounded-full py-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40" tabindex="0" role="group"
                   :aria-label="t('rp.stockHelp', { label })" @pointermove="stockPoint($event, label, s)" @pointerdown="stockPoint($event, label, s)"
                   @pointerleave="stockHot = null" @keydown="stockKey($event, label, s)" @blur="stockHot = null">
-                  <div class="flex h-4 gap-0.5 overflow-hidden rounded-full bg-secondary">
+                  <div class="grow-x flex h-4 gap-0.5 overflow-hidden rounded-full bg-secondary">
                     <span v-for="p in segParts(s)" :key="p.k" class="transition-opacity" :class="[p.c, stockHot?.label === label && stockHot.key !== p.k && 'opacity-35']" :style="{ width: p.w * 100 + '%' }"></span>
                   </div>
                 </div>
-                <div v-if="stockTip(label, s)" class="pointer-events-none absolute top-full z-10 mt-2 whitespace-nowrap rounded-lg border border-line bg-surface px-3 py-2 text-xs shadow-[var(--shadow-card)]"
+                <div v-if="stockTip(label, s)" class="tip-in pointer-events-none absolute top-full z-10 mt-2 whitespace-nowrap rounded-lg border border-line bg-surface px-3 py-2 text-xs shadow-[var(--shadow-card)]"
                   :style="{ left: stockTip(label, s).left, transform: `translateX(${stockTip(label, s).shift})` }" role="status" aria-live="polite">
                   <p class="flex items-center gap-2"><span class="h-0.5 w-3 rounded" :class="stockTip(label, s).c"></span><span class="text-ink/70">{{ t(stockTip(label, s).l) }}</span></p>
                   <p class="mt-0.5"><strong class="text-sm tabular-nums">{{ num(stockTip(label, s).n) }}</strong> {{ t('unit.items') }} <span class="text-ink/60">· {{ stockTip(label, s).pct }}%</span></p>
@@ -278,7 +278,7 @@ const stockTip = (label, s) => {
           <ol v-else class="space-y-3">
             <li v-for="([name, v], i) in rows" :key="name">
               <div class="mb-1 flex justify-between gap-3 text-sm"><span class="truncate font-medium"><span class="mr-2 text-ink/60">{{ i + 1 }}.</span>{{ name }}</span><span class="shrink-0 font-semibold">{{ num(v) }}</span></div>
-              <div class="h-2 overflow-hidden rounded-full bg-secondary"><div class="h-full rounded-full bg-primary" :style="{ width: (v / rows[0][1]) * 100 + '%' }"></div></div>
+              <div class="h-2 overflow-hidden rounded-full bg-secondary"><div class="grow-x h-full rounded-full bg-primary" :style="{ width: (v / rows[0][1]) * 100 + '%' }"></div></div>
             </li>
           </ol>
         </section>

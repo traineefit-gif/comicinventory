@@ -106,8 +106,8 @@ const confirmDelete = async () => {
     <p v-else-if="!list.items.value.length && !paginated" class="card flex items-center gap-2 p-4 text-sm text-ink/70"><Icon name="check" :size="18" class="text-success" />{{ t('dash.noLow') }}</p>
     <EmptyState v-else-if="!list.items.value.length" :searching="searching" @clear="clearAll" />
     <template v-else>
-      <div :class="list.view.value === 'grid' ? (paginated ? 'grid-books' : 'grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5') : 'flex flex-col gap-2.5'">
-        <ItemCard v-for="it in list.items.value" :key="it.id" :item="it" :view="list.view.value" :kind="kind" with-detail :compact="!paginated" @detail="detail = $event" @delete="toDelete = $event" />
+      <div class="fade-in" :class="list.view.value === 'grid' ? (paginated ? 'grid-books' : 'grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5') : 'flex flex-col gap-2.5'">
+        <ItemCard v-for="it in list.items.value" :key="it.id" v-reveal :item="it" :view="list.view.value" :kind="kind" with-detail :compact="!paginated" @detail="detail = $event" @delete="toDelete = $event" />
       </div>
       <Pager v-if="paginated" :page="list.page.value" :pages="list.pages.value" @go="list.setPage" />
     </template>
