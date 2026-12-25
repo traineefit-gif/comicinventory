@@ -99,8 +99,8 @@ async function saveAll() {
 const STEPS = [1, 5, 10]
 // the formula is the shop's (GET/PUT /books/price-formula): staff see it, an admin can try another and save it for everyone
 const isAdmin = computed(() => user.value?.role === 'admin')
-const shopFormula = ref({ rate: 0.3, step: 5, updated_by: null, updated_at: null })
-const formula = reactive({ rate: '0.3', step: 5 })
+const shopFormula = ref({ rate: 0.18, step: 5, updated_by: null, updated_at: null })
+const formula = reactive({ rate: '0.18', step: 5 })
 const rateOk = computed(() => /^\d{1,2}(\.\d{1,3})?$/.test(formula.rate.trim()) && Number(formula.rate) > 0)
 const formulaChanged = computed(() => Number(formula.rate) !== shopFormula.value.rate || formula.step !== shopFormula.value.step)
 const formulaSaving = ref(false)

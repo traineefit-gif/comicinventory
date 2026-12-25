@@ -208,7 +208,7 @@ router.get('/pricing', async (req, res) => {
 // The shop's formula for suggested prices (cover yen x rate, rounded up to step baht), the same on every device.
 // Until migration 016 has run there is no settings table: everyone gets the default and saving says so.
 const FORMULA_KEY = 'book_price_formula'
-const FORMULA_DEFAULT = { rate: 0.3, step: 5 }
+const FORMULA_DEFAULT = { rate: 0.18, step: 5 }
 const FORMULA_STEPS = [1, 5, 10]
 router.get('/price-formula', async (_req, res) => {
   try {
