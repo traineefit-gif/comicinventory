@@ -14,11 +14,14 @@ import StockQuantity from '@/components/items/StockQuantity.vue'
 import { useListPage } from '@/composables/useListPage.js'
 import { useLoader } from '@/composables/useLoader.js'
 import { getLang, t } from '@/i18n'
-import { search } from '@/stores/search.js'
 import { localized } from '@/utils/lang.js'
+import { ISBN_RE, normIsbn } from '@/utils/bookCode.js'
 
 const limit = 12
-const list = useListPage({ fetcher: api.listBookSeries, limit, sort: 'title', viewKey: 'view:book-series' })
+// this page's own search box: a series title in any language, or the ISBN of one of its volumes
+const search = ref('')
+const searchTerm = computed(() => { const s = search.value.trim(); const isbn = normIsbn(s); return ISBN_RE.test(isbn) ? isbn : s })
+const list = useListPage({ fetcher: api.listBookSeries, limit, sort: 'title', viewKey: 'view:book-series', searchTerm })
 const selected = ref(null)
 const volumePage = ref(1)
 let trigger = null
@@ -55,6 +58,14 @@ function closeSeries() {
 
 <template>
   <PageBanner icon="layers" :title="t('nav.bookSeries')" :subtitle="t('bs.subtitle')" />
+  <form role="search" class="mb-4 flex max-w-2xl items-center gap-2" @submit.prevent>
+    <div class="relative min-w-0 flex-1">
+      <Icon name="search" :size="19" class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" />
+      <input v-model="search" type="search" maxlength="100" autocomplete="off" :aria-label="t('bs.search')" :placeholder="t('bs.search')"
+        class="h-10 w-full rounded-xl border border-line bg-surface pl-10 pr-3 text-sm shadow-sm placeholder:text-muted focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30">
+    </div>
+    <p v-if="searchTerm && list.state.value !== 'loading' && list.items.value.length" role="status" class="shrink-0 text-sm text-ink/70">{{ t('bs.found', { n: list.total.value }) }}</p>
+  </form>
   <Skeletons v-if="list.state.value === 'loading'" view="grid" :count="6" />
   <ErrorState v-else-if="list.state.value === 'error'" @retry="list.reload" />
   <EmptyState v-else-if="!list.items.value.length" :searching="!!search" @clear="search = ''" />

@@ -146,10 +146,13 @@ router.get('/series', async (_req, res) => {
 router.get('/series/catalog', async (req, res) => {
   const { limit, offset } = paging(req.query, 12)
   const term = String(req.query.search ?? '').trim()
-  const params = term ? [likeOf(term)] : []
+  // a series title in any language, or the exact ISBN of one of its volumes (a scanned barcode, either ISBN form)
+  const code = term.replace(/[\s-]/g, '').toUpperCase()
+  const params = term ? [likeOf(term), [code, isbnTwin(code)].filter(Boolean)] : []
   const from = `FROM "MD_book_sets" s
     WHERE EXISTS (SELECT 1 FROM "MD_books" b WHERE b.book_set_id = s.id)
-    ${term ? "AND (s.title_th ILIKE $1 OR s.title_en ILIKE $1 OR s.title_jp ILIKE $1)" : ''}`
+    ${term ? `AND (s.title_th ILIKE $1 OR s.title_en ILIKE $1 OR s.title_jp ILIKE $1
+      OR EXISTS (SELECT 1 FROM "MD_books" v WHERE v.book_set_id = s.id AND v.isbn = ANY($2::text[])))` : ''}`
   const page = `SELECT id, title_th, title_en, title_jp, coalesce(
       nullif(btrim(title_en), ''), nullif(btrim(title_th), ''), nullif(btrim(title_jp), '')
     ) AS title ${from} ORDER BY title, id
