@@ -74,7 +74,10 @@ const sel = 'h-10 rounded-xl border border-line bg-surface px-3 pr-2 text-sm fon
       <p class="mt-1 text-sm text-ink/70">{{ t('sp.subtitle') }}</p>
     </div>
     <div class="ml-auto flex flex-col items-end gap-2">
-    <RouterLink to="/shopee/stock-cut" class="btn btn-primary"><Icon name="upload" :size="16" />{{ t('cut.title') }}</RouterLink>
+    <div class="flex flex-wrap justify-end gap-2">
+      <RouterLink to="/shopee/report" class="btn"><Icon name="chart" :size="16" />{{ t('rpt.title') }}</RouterLink>
+      <RouterLink to="/shopee/stock-cut" class="btn btn-primary"><Icon name="upload" :size="16" />{{ t('cut.title') }}</RouterLink>
+    </div>
     <p v-if="summary.data.value?.last_sync_at" class="flex items-center gap-1.5 text-xs text-ink/60"><Icon name="refresh" :size="14" />{{ t('sp.lastSync') }} {{ fmtDateTime(summary.data.value.last_sync_at) }}</p>
     </div>
   </div>

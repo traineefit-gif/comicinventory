@@ -55,6 +55,7 @@ export const api = {
   movementsSummary: (params, signal) => request('/stock-movements/summary?' + new URLSearchParams(params), { signal }),
   shopeeSummary: (params, signal) => request('/shopee/summary?' + new URLSearchParams(params), { signal }),
   shopeeOrders: (params, signal) => request('/shopee/orders?' + new URLSearchParams(params), { signal }),
+  shopeeReport: (params, signal) => request('/shopee/report?' + new URLSearchParams(params), { signal }),
   shopeeStockCut: (params, signal) => request('/shopee/stock-cut?' + new URLSearchParams(params), { signal }),
   shopeeCutOrder: (sn, lines) => request('/shopee/stock-cut/' + encodeURIComponent(sn), { method: 'POST', body: JSON.stringify({ lines }) }),
   shopeeReturnOrder: (sn) => request('/shopee/stock-cut/' + encodeURIComponent(sn) + '/return', { method: 'POST', body: '{}' }),

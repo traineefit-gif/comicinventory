@@ -309,3 +309,54 @@ router.post('/stock-cut/:sn/return', async (req, res) => {
   })
   res.json(out)
 })
+
+// ---- Shopee sales report (รายงานยอดขาย Shopee): read from the orders, stock is not involved ----
+// Sales = item price × quantity of every sale that was not cancelled, by order month (Thai time).
+const REPORT_CARD = /การ์ด|pok[eé]mon card|trading card/i
+const plainName = (s) => String(s ?? '').replace(/^\s*[[(][^\])]*[\])]\s*/, '').trim()
+router.get('/report', async (req, res) => {
+  const year = Number(req.query.year)
+  const byYear = Number.isInteger(year) && year >= 2000 && year <= 2100
+  const params = byYear ? [year] : []
+  const yearSql = byYear ? `AND extract(year FROM ${ORDER_TIME}) = $1` : ''
+  const months = (await query(
+    `SELECT to_char(${ORDER_TIME}, 'YYYY-MM') AS month,
+            count(*) FILTER (WHERE status <> 'cancelled')::int AS orders,
+            count(*) FILTER (WHERE status = 'cancelled')::int AS cancelled,
+            coalesce(sum(units) FILTER (WHERE status <> 'cancelled'), 0)::int AS units,
+            coalesce(sum(baht) FILTER (WHERE status <> 'cancelled'), 0)::float AS baht
+       FROM (SELECT o.*, (SELECT sum((it->>'quantity')::int) FROM jsonb_array_elements(o.items) it) AS units,
+                         (SELECT sum((it->>'price')::numeric * (it->>'quantity')::int) FROM jsonb_array_elements(o.items) it) AS baht
+               FROM "TD_shopee_orders" o WHERE direction = 'sale') x
+      WHERE true ${yearSql} GROUP BY 1 ORDER BY 1`, params)).rows
+  const years = (await query(
+    `SELECT DISTINCT extract(year FROM ${ORDER_TIME})::int AS y FROM "TD_shopee_orders" WHERE direction = 'sale' ORDER BY 1 DESC`)).rows.map((r) => r.y)
+
+  // what sold: book lines grouped by the series they match, cards and the rest by listing name
+  const { rows: orders } = await query(
+    `SELECT order_sn, items FROM "TD_shopee_orders" WHERE direction = 'sale' AND status <> 'cancelled' ${yearSql}`, params)
+  const index = await seriesIndex()
+  const groups = new Map()
+  const kinds = { books: { units: 0, baht: 0 }, cards: { units: 0, baht: 0 }, other: { units: 0, baht: 0 } }
+  for (const o of orders) {
+    for (const it of o.items ?? []) {
+      const units = Number(it.quantity) || 0
+      const baht = (Number(it.price) || 0) * units
+      const card = REPORT_CARD.test(it.name ?? '')
+      const set = card || !it.name ? null : matchSet(it.name, index)
+      const kind = card ? 'cards' : set ? 'books' : 'other'
+      kinds[kind].units += units
+      kinds[kind].baht += baht
+      const key = set ? 'set:' + set.id : kind + ':' + plainName(it.name).slice(0, 80).toLowerCase()
+      const g = groups.get(key) ?? { kind, set_id: set?.id ?? null, title_jp: set?.title_jp ?? null, title_en: set?.title_en ?? null, title_th: set?.title_th ?? null,
+        title: set ? null : plainName(it.name).slice(0, 120), units: 0, baht: 0, orders: new Set() }
+      g.units += units
+      g.baht += baht
+      g.orders.add(o.order_sn)
+      groups.set(key, g)
+    }
+  }
+  const top = [...groups.values()].map((g) => ({ ...g, orders: g.orders.size, baht: Math.round(g.baht * 100) / 100 }))
+    .sort((a, b) => b.baht - a.baht || b.units - a.units).slice(0, 20)
+  res.json({ year: byYear ? year : null, years, months, kinds, top })
+})

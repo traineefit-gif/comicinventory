@@ -25,7 +25,7 @@ const cutIds = (o) => new Set((o.cut ?? []).map((m) => m.book_id))
 watch(() => list.data.value, (d) => {
   if (!d) return
   if (!since.value) since.value = d.since
-  for (const o of d.orders) {
+  for (const o of d.orders ?? []) {
     const done = cutIds(o)
     picked[o.order_sn] = new Set(o.items.flatMap((it, i) => (it.cut.checked ? it.cut.books.filter((b) => !done.has(b.book_id)).map((b) => key(i, b)) : [])))
   }

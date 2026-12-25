@@ -214,7 +214,8 @@ nextTick(() => document.querySelector('[data-price-search]')?.focus())
   <StateBox v-else-if="!items.length && f.search.trim()" icon="search" :title="t('state.noResultTitle')" :body="t('state.noResultBody')" />
   <StateBox v-else-if="!items.length" icon="check" :title="t('pr.doneTitle')" :body="t('pr.doneBody')" />
   <template v-else>
-    <div class="card overflow-x-auto" :class="list.status.value === 'loading' && 'opacity-60'">
+    <!-- relative: the inputs' sr-only labels are absolutely placed; without it they escape the scroll box and widen the page on phones -->
+    <div class="card relative overflow-x-auto" :class="list.status.value === 'loading' && 'opacity-60'">
       <table class="w-full min-w-[56rem] text-sm">
         <thead class="border-b border-line text-left text-xs font-semibold uppercase tracking-wide text-ink/60">
           <tr>

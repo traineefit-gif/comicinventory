@@ -26,7 +26,7 @@ const items = [
   { to: '/stock-count', key: 'nav.count', icon: 'clipboard' },
   { to: '/movements', key: 'nav.movements', icon: 'history' },
   { to: '/reports', key: 'nav.reports', icon: 'chart', section: 'nav.reporting' },
-  { to: '/shopee', key: 'nav.shopee', icon: 'box', children: [{ to: '/shopee/stock-cut', key: 'cut.title', icon: 'upload' }] },
+  { to: '/shopee', key: 'nav.shopee', icon: 'box', children: [{ to: '/shopee/stock-cut', key: 'cut.title', icon: 'upload' }, { to: '/shopee/report', key: 'rpt.title', icon: 'chart' }] },
   { to: '/deletions', key: 'nav.deletions', icon: 'trash' },
 ]
 const openGroup = computed(() => items.find((i) => i.children && (p.value === i.to || p.value.startsWith(i.to + '/')))?.to ?? null)
