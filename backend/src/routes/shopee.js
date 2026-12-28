@@ -5,7 +5,7 @@ import { HttpError, likeOf, paging } from '../lib/http.js'
 import { limiter } from '../middleware/access.js'
 import { parseShopeeEmail } from '../lib/shopee-email.js'
 import { matchSet, pickBooks, titleIndex, volumesOf } from '../lib/shopee-match.js'
-import { cutNote, returnNote, suggestLine } from '../lib/shopee-cut.js'
+import { RETURN_REASONS, cutNote, returnNote, returnReason, suggestLine } from '../lib/shopee-cut.js'
 import { money } from '../lib/validation.js'
 
 const SYNC_KEY = process.env.SHOPEE_SYNC_KEY?.trim() || ''
@@ -133,11 +133,12 @@ router.get('/orders', async (req, res) => {
   const { rows } = await query(
     `SELECT o.order_sn, o.direction, o.status, o.counterparty, o.cod, o.ordered_at, o.items, o.subtotal, o.shipping, o.total, o.last_email_at,
             (SELECT coalesce(sum(m.quantity), 0)::int FROM "TD_stock_movements" m WHERE m.activity = 'issue' AND m.note = 'Shopee ' || o.order_sn) AS cut_units,
-            EXISTS (SELECT 1 FROM "TD_stock_movements" m WHERE m.activity = 'receive' AND m.note = 'Shopee ' || o.order_sn || ' (ยกเลิก)') AS returned,
+            (SELECT m.note FROM "TD_stock_movements" m WHERE m.activity = 'receive' AND m.note LIKE 'Shopee ' || o.order_sn || ' (%)' ORDER BY m.id LIMIT 1) AS return_note,
             coalesce((SELECT json_agg(json_build_object('status', e.status, 'at', e.received_at) ORDER BY e.received_at)
                         FROM "TD_shopee_emails" e WHERE e.order_sn = o.order_sn), '[]') AS history
        FROM "TD_shopee_orders" o ${w}
       ORDER BY coalesce(o.ordered_at, o.last_email_at) DESC, o.id DESC LIMIT ${limit} OFFSET ${offset}`, params)
+  for (const o of rows) { o.returned = returnReason(o.return_note); delete o.return_note }
   await attachMatches(rows)
   res.json({ items: rows, total, cut_since: CUT_SINCE })
 })
@@ -191,7 +192,7 @@ async function attachMatches(orders) {
 
 // ---- stock cut from Shopee sales (ตัดสต็อกจากคำสั่ง Shopee) ----
 // A book of a sale is cut once it is issued with the note "Shopee <order>" (channel shopee, dated to the order);
-// a cancelled order that was cut is put back with the note "Shopee <order> (ยกเลิก)". No extra tables.
+// a cut order put back on the shelf gets "Shopee <order> (ยกเลิก | ตีกลับ | ลูกค้าคืน)" (see RETURN_REASONS). No extra tables.
 // Orders before CUT_SINCE are never cut: they belong to the move from the old stock app, and the stock was
 // counted after them, so they are already off the shelf (they are only in the sales report).
 export const CUT_SINCE = '2026-12-14' // the day the shop's stock went into the system
@@ -209,9 +210,10 @@ router.get('/stock-cut/:sn', async (req, res) => {
     `SELECT o.order_sn, o.direction, o.status, o.ordered_at, o.items,
             (SELECT json_agg(json_build_object('book_id', m.book_id, 'card_id', m.card_id, 'quantity', m.quantity, 'unit_price', m.unit_price, 'at', m.occurred_at) ORDER BY m.id)
                FROM "TD_stock_movements" m WHERE m.activity = 'issue' AND m.note = 'Shopee ' || o.order_sn) AS cut,
-            EXISTS (SELECT 1 FROM "TD_stock_movements" m WHERE m.activity = 'receive' AND m.note = 'Shopee ' || o.order_sn || ' (ยกเลิก)') AS returned
+            (SELECT m.note FROM "TD_stock_movements" m WHERE m.activity = 'receive' AND m.note LIKE 'Shopee ' || o.order_sn || ' (%)' ORDER BY m.id LIMIT 1) AS return_note
        FROM "TD_shopee_orders" o WHERE o.order_sn = $1`, [sn])).rows[0]
   if (!o) throw new HttpError(404, 'order not found')
+  o.returned = returnReason(o.return_note) // null, or why it was put back
   const reason = o.direction !== 'sale' ? 'purchase'
     : !o.ordered_at || o.ordered_at < sinceAt() ? 'before_start'
       : SOLD.includes(o.status) || (o.status === 'cancelled' && o.cut && !o.returned) ? null : 'status'
@@ -262,6 +264,9 @@ router.post('/stock-cut/:sn', async (req, res) => {
     if (!order || order.direction !== 'sale') throw new HttpError(404, 'order not found')
     if (!SOLD.includes(order.status)) throw new HttpError(409, 'order is not a confirmed sale')
     if (!order.ordered_at || order.ordered_at < sinceAt()) throw new HttpError(409, 'order is before the stock cut start')
+    if ((await c.query(`SELECT 1 FROM "TD_stock_movements" WHERE activity = 'receive' AND note LIKE $1 LIMIT 1`, [cutNote(sn) + ' (%)'])).rowCount) {
+      throw new HttpError(409, 'order was put back on the shelf')
+    }
     // a book already issued for this order is not issued again (the rest of the order may still be cut)
     const done = await c.query(`SELECT 1 FROM "TD_stock_movements" WHERE activity = 'issue' AND note = $1 AND book_id = ANY($2::bigint[]) LIMIT 1`,
       [cutNote(sn), lines.map((l) => l.bookId)])
@@ -292,15 +297,19 @@ router.post('/stock-cut/:sn', async (req, res) => {
   res.status(201).json(out)
 })
 
-// A cut order that Shopee then cancelled: put every copy back on the shelf it came from (cards back on the card).
+// A cut order put back on the shelf, all of it, each copy where it came from (cards back on the card).
+// Body { reason }: 'cancelled' (Shopee cancelled it after the cut: the default for a cancelled order),
+// 'bounced' (the parcel came back undelivered) or 'customer' (the buyer sent it back). Once per order.
 router.post('/stock-cut/:sn/return', async (req, res) => {
   const sn = String(req.params.sn ?? '')
   if (!SN.test(sn)) throw new HttpError(400, 'invalid order number')
   const out = await tx(async (c) => {
     const order = (await c.query(`SELECT status FROM "TD_shopee_orders" WHERE order_sn = $1 FOR UPDATE`, [sn])).rows[0]
     if (!order) throw new HttpError(404, 'order not found')
-    if (order.status !== 'cancelled') throw new HttpError(409, 'order is not cancelled')
-    if ((await c.query(`SELECT 1 FROM "TD_stock_movements" WHERE activity = 'receive' AND note = $1 LIMIT 1`, [returnNote(sn)])).rowCount) {
+    const reason = req.body?.reason ?? (order.status === 'cancelled' ? 'cancelled' : null)
+    if (!Object.hasOwn(RETURN_REASONS, reason ?? '')) throw new HttpError(400, 'reason must be cancelled, bounced or customer')
+    if (reason === 'cancelled' && order.status !== 'cancelled') throw new HttpError(409, 'order is not cancelled')
+    if ((await c.query(`SELECT 1 FROM "TD_stock_movements" WHERE activity = 'receive' AND note LIKE $1 LIMIT 1`, [cutNote(sn) + ' (%)'])).rowCount) {
       throw new HttpError(409, 'already returned')
     }
     // books and cards issued for the order (a card is issued by hand on the card issue page with the same note)
@@ -308,12 +317,13 @@ router.post('/stock-cut/:sn/return', async (req, res) => {
       `SELECT book_id, card_id, from_location_id, quantity FROM "TD_stock_movements"
         WHERE activity = 'issue' AND note = $1 AND (book_id IS NOT NULL OR card_id IS NOT NULL) ORDER BY id`, [cutNote(sn)])).rows
     if (!cut.length) throw new HttpError(409, 'order was not cut')
+    const note = returnNote(sn, reason)
     for (const m of cut) {
       if (m.card_id) { // a card's stock is on the card itself
         await c.query('UPDATE "MD_cards" SET quantity_on_hand = coalesce(quantity_on_hand, 0) + $1, updated_at = now() WHERE id = $2', [m.quantity, m.card_id])
         await c.query(
           `INSERT INTO "TD_stock_movements" (activity, card_id, quantity, to_location_id, note, operator) VALUES ('receive', $1, $2, $3, $4, $5)`,
-          [m.card_id, m.quantity, m.from_location_id, returnNote(sn), req.user.name])
+          [m.card_id, m.quantity, m.from_location_id, note, req.user.name])
         continue
       }
       const row = (await c.query(
@@ -322,9 +332,9 @@ router.post('/stock-cut/:sn/return', async (req, res) => {
       else await c.query('INSERT INTO "TD_book_inventory" (book_id, location_id, quantity_on_hand) VALUES ($1, $2, $3)', [m.book_id, m.from_location_id, m.quantity])
       await c.query(
         `INSERT INTO "TD_stock_movements" (activity, book_id, quantity, to_location_id, note, operator) VALUES ('receive', $1, $2, $3, $4, $5)`,
-        [m.book_id, m.quantity, m.from_location_id, returnNote(sn), req.user.name])
+        [m.book_id, m.quantity, m.from_location_id, note, req.user.name])
     }
-    return { order_sn: sn, returned: cut.reduce((s, m) => s + m.quantity, 0) }
+    return { order_sn: sn, reason, returned: cut.reduce((s, m) => s + m.quantity, 0) }
   })
   res.json(out)
 })

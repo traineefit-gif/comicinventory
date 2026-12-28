@@ -6,7 +6,15 @@ import { pickBooks, volumesOf } from './shopee-match.js'
 // The note every Shopee issue carries; the issue page writes the same one when opened from an order,
 // so an order cut by hand there counts as cut here too.
 export const cutNote = (orderSn) => `Shopee ${orderSn}`
-export const returnNote = (orderSn) => `Shopee ${orderSn} (ยกเลิก)`
+// Putting a cut order back on the shelf: the note says why. cancelled = Shopee cancelled it after the cut,
+// bounced = the parcel came back undelivered (ตีกลับ), customer = the buyer sent it back (ลูกค้าคืน).
+export const RETURN_REASONS = { cancelled: 'ยกเลิก', bounced: 'ตีกลับ', customer: 'ลูกค้าคืน' }
+export const returnNote = (orderSn, reason = 'cancelled') => `Shopee ${orderSn} (${RETURN_REASONS[reason]})`
+// the reason of a return note, or null
+export const returnReason = (note) => {
+  const m = /\(([^)]+)\)$/.exec(note ?? '')
+  return (m && Object.keys(RETURN_REASONS).find((k) => RETURN_REASONS[k] === m[1])) || null
+}
 
 const CARD = /การ์ด|pok[eé]mon card|trading card/i
 

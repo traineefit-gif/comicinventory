@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { splitPrice, suggestLine } from '../src/lib/shopee-cut.js'
+import { RETURN_REASONS, returnNote, returnReason, splitPrice, suggestLine } from '../src/lib/shopee-cut.js'
 
 const set = { id: 1, title_en: 'Demo' }
 const at = '2026-12-18T00:30:00.000Z'
@@ -52,4 +52,14 @@ test('cards, unknown series, missing volumes', () => {
   assert.equal(suggestLine({ name: 'Demo', option: null, quantity: 1, price: 50 }, set, [book(1, 1, 1), book(2, 2, 1)], at).kind, 'volume_unknown')
   const partial = suggestLine({ name: 'Demo', option: 'Set. 1-3', quantity: 1, price: 300 }, set, [book(1, 1, 1), book(2, 2, 1)], at)
   assert.deepEqual([partial.kind, partial.missing, partial.checked], ['partial', [3], false])
+})
+
+test('return notes carry the reason and can be read back', () => {
+  assert.equal(returnNote('2612272C63D0R4'), 'Shopee 2612272C63D0R4 (ยกเลิก)') // the default stays the cancel note
+  assert.equal(returnNote('2612272C63D0R4', 'bounced'), 'Shopee 2612272C63D0R4 (ตีกลับ)')
+  assert.equal(returnNote('2612272C63D0R4', 'customer'), 'Shopee 2612272C63D0R4 (ลูกค้าคืน)')
+  for (const r of Object.keys(RETURN_REASONS)) assert.equal(returnReason(returnNote('X', r)), r)
+  assert.equal(returnReason('Shopee X'), null)
+  assert.equal(returnReason('Shopee X (อื่น)'), null)
+  assert.equal(returnReason(null), null)
 })

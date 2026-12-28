@@ -4,6 +4,7 @@ import { t } from '@/i18n'
 import Modal from '@/components/Modal.vue'
 
 // onConfirm may throw to show an error and keep the dialog open. tone 'primary' is for actions that are not destructive.
+// The default slot goes under the body (e.g. a choice the action needs).
 const props = defineProps({ title: String, body: String, confirmLabel: String, onConfirm: Function, errorText: String, tone: { type: String, default: 'danger' } })
 const emit = defineEmits(['close'])
 const busy = ref(false)
@@ -21,6 +22,7 @@ async function ok() {
     <div class="p-5">
       <h2 id="dlg-title" class="text-lg font-bold">{{ title }}</h2>
       <p class="mt-2 text-sm text-ink/80">{{ body }}</p>
+      <slot />
       <p v-if="failed" role="alert" class="mt-3 text-sm font-medium text-danger">{{ errorText || t('state.deleteError') }}</p>
       <div class="mt-6 flex justify-end gap-2">
         <button type="button" class="btn" data-autofocus :disabled="busy" @click="emit('close')">{{ t('action.cancel') }}</button>

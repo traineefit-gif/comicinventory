@@ -83,7 +83,7 @@ async function loadCut(o) {
   try {
     const d = await api.shopeeCutInfo(sn)
     const done = new Set(d.cut.map((m) => m.book_id))
-    picked[sn] = new Set(d.items.flatMap((c, i) => (c.checked ? c.books.filter((b) => !done.has(b.book_id)).map((b) => bookKey(i, b)) : [])))
+    picked[sn] = new Set(d.items.flatMap((c, i) => (c.checked && !d.returned ? c.books.filter((b) => !done.has(b.book_id)).map((b) => bookKey(i, b)) : [])))
     cutInfo[sn] = { status: 'ready', data: d }
   } catch {
     cutInfo[sn] = { status: 'error', data: null }
@@ -119,13 +119,27 @@ const copiesOf = (o) => chosen(o).reduce((s, l) => s + l.quantity, 0)
 const sinceAt = computed(() => (orders.data.value?.cut_since ? new Date(orders.data.value.cut_since + 'T00:00:00+07:00') : null))
 function cutBadge(o) {
   if (o.direction !== 'sale') return null
+  if (o.returned) return ['cut.badgeBack.' + o.returned, 'bg-secondary text-ink/70']
   if (o.status === 'cancelled') return o.cut_units && !o.returned ? ['cut.badgeReturn', 'bg-danger/10 text-danger'] : null
   if (o.cut_units) return ['cut.badgeDone', 'bg-success/10 text-success']
   if (SOLD.includes(o.status) && sinceAt.value && o.ordered_at && new Date(o.ordered_at) >= sinceAt.value) return ['cut.badgeTodo', 'bg-secondary text-ink/70']
   return null
 }
 
-const confirm = ref(null) // { kind: 'cut' | 'return', order }
+const confirm = ref(null) // { kind: 'cut' | 'return' | 'back', order }
+// a parcel that came back undelivered, or a buyer's return: everything cut goes back to its shelf
+const backReason = ref('bounced')
+const cutUnits = (d) => d.cut.reduce((s, m) => s + m.quantity, 0)
+function openBack(o) { errorText.value = ''; backReason.value = 'bounced'; confirm.value = { kind: 'back', order: o } }
+async function runBack() {
+  const o = confirm.value.order
+  const reason = backReason.value
+  errorText.value = ''
+  try { await api.shopeeReturnOrder(o.order_sn, reason) } catch (e) { errorText.value = t('cut.errSave'); throw e }
+  o.returned = reason
+  cutMsg[o.order_sn] = t('cut.backDone', { order: o.order_sn })
+  loadCut(o)
+}
 const errorText = ref('')
 async function runCut() {
   const o = confirm.value.order
@@ -145,7 +159,7 @@ async function runReturn() {
   const o = confirm.value.order
   errorText.value = ''
   try { await api.shopeeReturnOrder(o.order_sn) } catch (e) { errorText.value = t('cut.errSave'); throw e }
-  o.returned = true
+  o.returned = 'cancelled'
   cutMsg[o.order_sn] = t('cut.returned', { order: o.order_sn })
   loadCut(o)
 }
@@ -275,7 +289,7 @@ const sel = 'h-10 rounded-xl border border-line bg-surface px-3 pr-2 text-sm fon
                                 <label v-for="b in cutOf(o).items[i].books" :key="b.book_id"
                                   class="flex min-w-[12rem] max-w-full items-center gap-2 rounded-md border p-1.5 pr-2 transition-colors"
                                   :class="cutIds(cutOf(o)).has(b.book_id) ? 'border-success/40 bg-success/5' : picked[o.order_sn]?.has(bookKey(i, b)) ? 'border-primary bg-secondary/50' : 'border-line bg-surface'">
-                                  <input v-if="!cutIds(cutOf(o)).has(b.book_id)" type="checkbox" class="size-4" :disabled="!b.ok || o.status === 'cancelled'"
+                                  <input v-if="!cutIds(cutOf(o)).has(b.book_id)" type="checkbox" class="size-4" :disabled="!b.ok || o.status === 'cancelled' || !!cutOf(o).returned"
                                     :checked="picked[o.order_sn]?.has(bookKey(i, b))" @change="pick(o, i, b)">
                                   <Icon v-else name="check" :size="16" class="text-success" />
                                   <Cover :src="b.cover_url" :title="cutOf(o).items[i].set?.title" :volume="b.volume_label" class="h-10 w-7 shrink-0 rounded" />
@@ -331,14 +345,19 @@ const sel = 'h-10 rounded-xl border border-line bg-surface px-3 pr-2 text-sm fon
                           <Icon name="alert" :size="16" />{{ t('cut.cancelledAfter') }}
                           <button type="button" class="btn btn-danger ml-auto" @click="errorText = ''; confirm = { kind: 'return', order: o }">{{ t('cut.return') }}</button>
                         </p>
+                        <p v-else-if="cutOf(o).returned" class="flex items-center gap-1.5 font-semibold text-ink/70"><Icon name="download" :size="16" />{{ t('cut.backed', { reason: t('cut.why.' + cutOf(o).returned) }) }}</p>
                         <div v-else-if="o.status !== 'cancelled' && openBooks(cutOf(o))" class="flex flex-wrap items-center justify-end gap-3">
-                          <span v-if="cutOf(o).cut.length" class="mr-auto font-semibold text-warning">{{ t('cut.isPartly') }}</span>
+                          <span v-if="cutOf(o).cut.length" class="mr-auto flex flex-wrap items-center gap-3"><span class="font-semibold text-warning">{{ t('cut.isPartly') }}</span>
+                            <button type="button" class="btn" @click="openBack(o)"><Icon name="download" :size="16" />{{ t('cut.back') }}</button></span>
                           <span class="text-ink/70">{{ t('cut.selected', { n: num(copiesOf(o)) }) }}</span>
                           <button type="button" class="btn btn-primary" :disabled="!copiesOf(o)" @click="errorText = ''; confirm = { kind: 'cut', order: o }">
                             <Icon name="upload" :size="16" />{{ t('cut.cut', { n: num(copiesOf(o)) }) }}
                           </button>
                         </div>
-                        <p v-else-if="cutOf(o).cut.length" class="flex items-center gap-1.5 font-semibold text-success"><Icon name="check" :size="16" />{{ t('cut.isDone') }}</p>
+                        <div v-else-if="cutOf(o).cut.length" class="flex flex-wrap items-center gap-3">
+                          <p class="mr-auto flex items-center gap-1.5 font-semibold text-success"><Icon name="check" :size="16" />{{ t('cut.isDone') }}</p>
+                          <button v-if="o.status !== 'cancelled'" type="button" class="btn" @click="openBack(o)"><Icon name="download" :size="16" />{{ t('cut.back') }}</button>
+                        </div>
                       </template>
                     </div>
                   </div>
@@ -369,6 +388,18 @@ const sel = 'h-10 rounded-xl border border-line bg-surface px-3 pr-2 text-sm fon
     <ConfirmDialog v-if="confirm?.kind === 'cut'" tone="primary" :title="t('cut.confirmTitle')"
       :body="t('cut.confirmBody', { n: num(copiesOf(confirm.order)), order: confirm.order.order_sn, date: fmtDateTime(confirm.order.ordered_at) })"
       :confirm-label="t('cut.cut', { n: num(copiesOf(confirm.order)) })" :error-text="errorText" :on-confirm="runCut" @close="confirm = null" />
+    <ConfirmDialog v-if="confirm?.kind === 'back'" tone="primary" :title="t('cut.backTitle')"
+      :body="t('cut.backBody', { order: confirm.order.order_sn, n: num(cutUnits(cutOf(confirm.order) ?? { cut: [] })) })" :confirm-label="t('cut.back')" :error-text="errorText" :on-confirm="runBack" @close="confirm = null">
+      <fieldset class="mt-4">
+        <legend class="text-sm font-semibold">{{ t('cut.backWhy') }}</legend>
+        <div class="mt-2 flex flex-wrap gap-2">
+          <label v-for="r in ['bounced', 'customer']" :key="r" class="flex min-h-10 cursor-pointer items-center gap-2 rounded-xl border px-3 text-sm font-medium"
+            :class="backReason === r ? 'border-primary bg-secondary/50' : 'border-line'">
+            <input v-model="backReason" type="radio" name="back-reason" :value="r" class="size-4 accent-primary">{{ t('cut.why.' + r) }}
+          </label>
+        </div>
+      </fieldset>
+    </ConfirmDialog>
     <ConfirmDialog v-if="confirm?.kind === 'return'" tone="primary" :title="t('cut.returnTitle')"
       :body="t('cut.returnBody', { order: confirm.order.order_sn })" :confirm-label="t('cut.return')" :error-text="errorText" :on-confirm="runReturn" @close="confirm = null" />
     <div class="flex flex-wrap items-center gap-3">
