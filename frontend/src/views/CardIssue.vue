@@ -16,6 +16,8 @@ import Icon from '@/components/Icon.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import ReceiveStart from '@/components/ReceiveStart.vue'
 import { prepareCardPhoto } from '@/utils/cardPhoto.js'
+import ShopeeOrderBanner from '@/components/ShopeeOrderBanner.vue'
+import { useShopeeLink } from '@/composables/useShopeeLink.js'
 
 const NOTE_MAX = 100
 const INP = 'h-10 w-full rounded-xl border border-line bg-surface px-3 text-sm font-medium focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30'
@@ -26,6 +28,7 @@ const card = ref(null)
 const busy = ref(false)
 const msg = reactive({ text: '', tone: 'ok' })
 const form = reactive({ qty: 1, price: '', purpose: 'sale', channel: '', note: '' })
+const shopee = useShopeeLink()
 const say = (text = '', tone = 'ok') => { msg.text = text; msg.tone = tone }
 const msgClass = computed(() => ({ ok: 'bg-success/15 text-success', warn: 'bg-warning/15 text-warning', err: 'bg-danger-soft text-danger' }[msg.tone]))
 const maxQty = computed(() => Math.min(9999, card.value?.quantity ?? 0))
@@ -34,7 +37,7 @@ function pick(c) {
   reset(); say()
   if (!(c.quantity > 0)) { card.value = null; return say(t('cd.noStock'), 'warn') }
   card.value = c
-  Object.assign(form, { qty: 1, price: c.price ?? '', purpose: 'sale', channel: '', note: '' })
+  Object.assign(form, { qty: 1, price: c.price ?? '', purpose: 'sale', channel: '', note: '', ...shopee.preset() })
 }
 // start screen: a box / pack by its EAN-13, or a search for single cards
 const startScan = computed(() => ({ badge: t('cd.startBox'), title: t('cd.startEanTitle'), icon: 'barcode', placeholder: t('cd.startEanPh'), button: t('cd.startScanBtn'), check: t('rc.check') }))
@@ -111,6 +114,7 @@ onMounted(loadRecent)
   <div>
     <h1 class="flex items-center gap-2 text-2xl font-bold"><Icon name="scan" :size="28" />{{ t('nav.issue') }}</h1>
   </div>
+  <ShopeeOrderBanner v-if="shopee.link.value" :order="shopee.link.value.order" @clear="shopee.clear(form)" />
   <ReceiveStart :scan="startScan" :find="startFind" @code="lookupEan" @photo="searchByPhoto" />
   <p v-if="msg.text" role="status" aria-live="polite" class="rounded-xl px-4 py-3 text-sm font-medium" :class="msgClass">{{ msg.text }}</p>
 

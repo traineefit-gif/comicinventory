@@ -269,7 +269,7 @@ const sel = 'h-10 rounded-xl border border-line bg-surface px-3 pr-2 text-sm fon
                             <div v-if="cutOf(o)?.items[i]" class="mt-1.5 space-y-1.5">
                               <p v-if="KIND[cutOf(o).items[i].kind]" class="flex items-center gap-1.5 font-medium" :class="cutOf(o).items[i].books.length ? 'text-warning' : 'text-ink/60'">
                                 <Icon :name="cutOf(o).items[i].books.length ? 'info' : 'alert'" :size="13" />{{ t(KIND[cutOf(o).items[i].kind], { v: cutOf(o).items[i].missing.join(', ') }) }}
-                                <RouterLink v-if="!cutOf(o).items[i].books.length" :to="cutOf(o).items[i].kind === 'card' ? '/cards/issue' : '/books/issue'" class="ml-1 text-primary hover:underline">{{ t('cut.manual') }}</RouterLink>
+                                <RouterLink v-if="!cutOf(o).items[i].books.length" :to="{ path: cutOf(o).items[i].kind === 'card' ? '/cards/issue' : '/books/issue', query: { order: o.order_sn, ...(it.price != null && { price: it.price }) } }" class="ml-1 text-primary hover:underline">{{ t('cut.manual') }}</RouterLink>
                               </p>
                               <div v-if="cutOf(o).items[i].books.length" class="flex flex-wrap gap-2">
                                 <label v-for="b in cutOf(o).items[i].books" :key="b.book_id"

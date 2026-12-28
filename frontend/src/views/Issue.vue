@@ -5,7 +5,7 @@ import IssueOptions from '@/components/IssueOptions.vue'
 import { ISSUE_CHANNELS } from '@/utils/issueChannel.js'
 import { validPrice } from '@/utils/validation.js'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { RouterLink } from 'vue-router'
 import { api } from '@/api'
 import { t } from '@/i18n'
 import { localized } from '@/utils/lang.js'
@@ -17,6 +17,8 @@ import Cover from '@/components/Cover.vue'
 import Icon from '@/components/Icon.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import ReceiveStart from '@/components/ReceiveStart.vue'
+import ShopeeOrderBanner from '@/components/ShopeeOrderBanner.vue'
+import { useShopeeLink } from '@/composables/useShopeeLink.js'
 
 const MAX_QTY = 9999
 const NOTE_MAX = 100
@@ -29,6 +31,7 @@ const cur = ref(null) // { status: 'loading' | 'ready', key (ISBN or { id }), bo
 const busy = ref(false)
 const msg = reactive({ text: '', tone: 'ok' })
 const form = reactive({ qty: 1, price: '', purpose: 'sale', channel: '', note: '', shelf: '' })
+const shopee = useShopeeLink()
 const say = (text = '', tone = 'ok') => { msg.text = text; msg.tone = tone }
 const msgClass = computed(() => ({ ok: 'bg-success/15 text-success', warn: 'bg-warning/15 text-warning', err: 'bg-danger-soft text-danger' }[msg.tone]))
 
@@ -57,7 +60,7 @@ async function load(key, preset = null) {
   try {
     const r = await api.bookShelves(key, lookupCtrl.signal)
     if (!r.shelves.length) { cur.value = null; return say(t('is.noStock'), 'warn') }
-    Object.assign(form, { qty: 1, price: r.book.price ?? '', purpose: 'sale', channel: '', note: '', shelf: shelfKey(r.shelves[0]), ...preset })
+    Object.assign(form, { qty: 1, price: r.book.price ?? '', purpose: 'sale', channel: '', note: '', shelf: shelfKey(r.shelves[0]), ...shopee.preset(), ...preset })
     cur.value = { status: 'ready', key, book: r.book, shelves: r.shelves }
   } catch (e) {
     if (e.name === 'AbortError') return
@@ -98,22 +101,8 @@ const { data: recent, status: recentStatus, load: loadRecent } = useLoader(signa
   api.recentIssues(5, signal))
 
 const startScan = computed(() => ({ badge: 'ISBN', title: t('rc.startIsbnTitle'), icon: 'barcode', placeholder: t('rc.typeIsbnPh'), button: t('rc.startScanBook'), check: t('rc.check'), cameraMode: 'book' }))
-// opened from a Shopee order: /books/issue?book=<id>&price=<unit price>&order=<order number>
-const route = useRoute()
-const router = useRouter()
-function fromLink() {
-  const id = String(route.query.book ?? '')
-  if (!/^\d{1,18}$/.test(id)) return
-  const price = Number(route.query.price)
-  const order = String(route.query.order ?? '').replace(/[^0-9A-Z]/g, '').slice(0, 20)
-  load({ id }, {
-    channel: 'shopee',
-    ...(Number.isFinite(price) && price >= 0 && { price: String(price) }),
-    ...(order && { note: ('Shopee ' + order).slice(0, NOTE_MAX) }),
-  })
-  router.replace({ query: {} }) // a reload should not open it again
-}
-onMounted(() => { loadRecent(); fromLink() })
+// opened from a Shopee order with a book: open that book straight away
+onMounted(() => { loadRecent(); if (shopee.book) load({ id: shopee.book }) })
 onBeforeUnmount(() => lookupCtrl?.abort())
 </script>
 
@@ -124,6 +113,7 @@ onBeforeUnmount(() => lookupCtrl?.abort())
       <h1 class="text-2xl font-bold">{{ t('nav.issue') }}</h1>
     </div>
   </div>
+  <ShopeeOrderBanner v-if="shopee.link.value" :order="shopee.link.value.order" @clear="shopee.clear(form)" />
   <ReceiveStart :scan="startScan" @code="scan" />
   <p v-if="msg.text" role="status" aria-live="polite" class="rounded-xl px-4 py-3 text-sm font-medium" :class="msgClass">{{ msg.text }}</p>
 

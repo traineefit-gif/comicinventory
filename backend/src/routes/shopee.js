@@ -292,7 +292,7 @@ router.post('/stock-cut/:sn', async (req, res) => {
   res.status(201).json(out)
 })
 
-// A cut order that Shopee then cancelled: put every copy back on the shelf it came from.
+// A cut order that Shopee then cancelled: put every copy back on the shelf it came from (cards back on the card).
 router.post('/stock-cut/:sn/return', async (req, res) => {
   const sn = String(req.params.sn ?? '')
   if (!SN.test(sn)) throw new HttpError(400, 'invalid order number')
@@ -303,10 +303,19 @@ router.post('/stock-cut/:sn/return', async (req, res) => {
     if ((await c.query(`SELECT 1 FROM "TD_stock_movements" WHERE activity = 'receive' AND note = $1 LIMIT 1`, [returnNote(sn)])).rowCount) {
       throw new HttpError(409, 'already returned')
     }
+    // books and cards issued for the order (a card is issued by hand on the card issue page with the same note)
     const cut = (await c.query(
-      `SELECT book_id, from_location_id, quantity FROM "TD_stock_movements" WHERE activity = 'issue' AND note = $1 AND book_id IS NOT NULL ORDER BY id`, [cutNote(sn)])).rows
+      `SELECT book_id, card_id, from_location_id, quantity FROM "TD_stock_movements"
+        WHERE activity = 'issue' AND note = $1 AND (book_id IS NOT NULL OR card_id IS NOT NULL) ORDER BY id`, [cutNote(sn)])).rows
     if (!cut.length) throw new HttpError(409, 'order was not cut')
     for (const m of cut) {
+      if (m.card_id) { // a card's stock is on the card itself
+        await c.query('UPDATE "MD_cards" SET quantity_on_hand = coalesce(quantity_on_hand, 0) + $1, updated_at = now() WHERE id = $2', [m.quantity, m.card_id])
+        await c.query(
+          `INSERT INTO "TD_stock_movements" (activity, card_id, quantity, to_location_id, note, operator) VALUES ('receive', $1, $2, $3, $4, $5)`,
+          [m.card_id, m.quantity, m.from_location_id, returnNote(sn), req.user.name])
+        continue
+      }
       const row = (await c.query(
         `SELECT id FROM "TD_book_inventory" WHERE book_id = $1 AND location_id IS NOT DISTINCT FROM $2 ORDER BY id LIMIT 1 FOR UPDATE`, [m.book_id, m.from_location_id])).rows[0]
       if (row) await c.query('UPDATE "TD_book_inventory" SET quantity_on_hand = coalesce(quantity_on_hand, 0) + $1, updated_at = now() WHERE id = $2', [m.quantity, row.id])
