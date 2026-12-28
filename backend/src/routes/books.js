@@ -209,9 +209,11 @@ router.get('/pricing', async (req, res) => {
 })
 
 // The shop's formula for suggested prices (cover yen x rate, rounded up to step baht), the same on every device.
+// used_rate turns a used price seen on a Japanese site (yen) into baht, rounded up the same way; null until an admin sets it.
 // Until migration 016 has run there is no settings table: everyone gets the default and saving says so.
 const FORMULA_KEY = 'book_price_formula'
-const FORMULA_DEFAULT = { rate: 0.18, step: 5 }
+const FORMULA_DEFAULT = { rate: 0.18, step: 5, used_rate: null }
+const okRate = (r) => r > 0 && r <= 99 && Number(r.toFixed(3)) === r
 const FORMULA_STEPS = [1, 5, 10]
 router.get('/price-formula', async (_req, res) => {
   try {
@@ -222,17 +224,36 @@ router.get('/price-formula', async (_req, res) => {
     res.json({ ...FORMULA_DEFAULT, updated_by: null, updated_at: null })
   }
 })
+// The used-price yen rate alone: anyone signed in may set it (the cover formula stays with admins). Only that field changes.
+router.put('/price-formula/used-rate', async (req, res) => {
+  const raw = req.body?.used_rate
+  const usedRate = raw == null || raw === '' ? null : numeric(raw)
+  if (usedRate !== null && !okRate(usedRate)) throw new HttpError(400, 'used_rate must be above 0 and at most 99, 3 decimals')
+  try {
+    const r = (await query(`INSERT INTO "SYS_settings" (key, value, updated_by) VALUES ($1, $2, $3)
+      ON CONFLICT (key) DO UPDATE SET value = "SYS_settings".value || jsonb_build_object('used_rate', EXCLUDED.value->'used_rate'),
+        updated_by = EXCLUDED.updated_by, updated_at = CURRENT_TIMESTAMP
+      RETURNING value, updated_by, updated_at`, [FORMULA_KEY, { ...FORMULA_DEFAULT, used_rate: usedRate }, req.user.name])).rows[0]
+    res.json({ ...FORMULA_DEFAULT, ...r.value, updated_by: r.updated_by, updated_at: r.updated_at })
+  } catch (e) {
+    if (e.code === '42P01') throw new HttpError(503, 'migration required')
+    throw e
+  }
+})
 router.put('/price-formula', async (req, res) => {
   if (req.user.role !== 'admin') throw new HttpError(403, 'forbidden')
   const rate = numeric(req.body?.rate)
   const step = numeric(req.body?.step)
-  if (!(rate > 0 && rate <= 99) || Number(rate.toFixed(3)) !== rate) throw new HttpError(400, 'rate must be above 0 and at most 99, 3 decimals')
+  if (!okRate(rate)) throw new HttpError(400, 'rate must be above 0 and at most 99, 3 decimals')
   if (!FORMULA_STEPS.includes(step)) throw new HttpError(400, 'step must be 1, 5 or 10')
+  const raw = req.body?.used_rate
+  const usedRate = raw == null || raw === '' ? null : numeric(raw)
+  if (usedRate !== null && !okRate(usedRate)) throw new HttpError(400, 'used_rate must be above 0 and at most 99, 3 decimals')
   try {
     const r = (await query(`INSERT INTO "SYS_settings" (key, value, updated_by) VALUES ($1, $2, $3)
       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = CURRENT_TIMESTAMP
-      RETURNING value, updated_by, updated_at`, [FORMULA_KEY, { rate, step }, req.user.name])).rows[0]
-    res.json({ ...r.value, updated_by: r.updated_by, updated_at: r.updated_at })
+      RETURNING value, updated_by, updated_at`, [FORMULA_KEY, { rate, step, used_rate: usedRate }, req.user.name])).rows[0]
+    res.json({ ...FORMULA_DEFAULT, ...r.value, updated_by: r.updated_by, updated_at: r.updated_at })
   } catch (e) {
     if (e.code === '42P01') throw new HttpError(503, 'migration required')
     throw e

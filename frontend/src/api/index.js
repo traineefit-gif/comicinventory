@@ -64,6 +64,7 @@ export const api = {
   matchPrices: (isbns) => request('/books/prices/match', { method: 'POST', body: JSON.stringify({ isbns }) }),
   priceFormula: () => request('/books/price-formula'),
   savePriceFormula: (body) => request('/books/price-formula', { method: 'PUT', body: JSON.stringify(body) }),
+  saveUsedRate: (usedRate) => request('/books/price-formula/used-rate', { method: 'PUT', body: JSON.stringify({ used_rate: usedRate }) }),
   coverPrices: (ids, signal) => request('/books/cover-prices?ids=' + ids.join(','), { signal }),
   deletions: (params, signal) => request('/deletions?' + new URLSearchParams(params), { signal }),
   restoreDeletion: (id) => request('/deletions/' + encodeURIComponent(id) + '/restore', { method: 'POST' }),
