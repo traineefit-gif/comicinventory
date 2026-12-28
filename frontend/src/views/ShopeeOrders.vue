@@ -2,6 +2,7 @@
 import { computed, reactive, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { api } from '@/api'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import Cover from '@/components/Cover.vue'
 import { getLang, t } from '@/i18n'
 import { baht, fmtDateTime, num } from '@/utils/format.js'
@@ -42,7 +43,10 @@ orders.load()
 
 function refilter() { page.value = 1; orders.load() }
 function go(p) { page.value = p; orders.load() }
-function toggle(sn) { open.value = open.value === sn ? null : sn }
+function toggle(o) {
+  open.value = open.value === o.order_sn ? null : o.order_sn
+  if (open.value && o.direction === 'sale') loadCut(o)
+}
 function reset() { Object.assign(f, { direction: 'all', status: 'all', search: '', year: 'all', month: 'all' }); refilter(); summary.load() }
 function repeat() { refilter(); summary.load() }
 const monthName = (m) => new Intl.DateTimeFormat(getLang(), { month: 'long' }).format(new Date(2000, m - 1, 1))
@@ -64,6 +68,89 @@ const filtered = computed(() => f.direction !== 'all' || f.status !== 'all' || f
 // stock tone for one matched book: none left, or some on the shelf
 const stockCls = (q) => (q > 0 ? 'bg-success/10 text-success' : 'bg-danger/10 text-danger')
 const units = (o) => o.items.reduce((s, it) => s + (it.quantity ?? 0), 0)
+
+// ---- stock cut (ตัดสต็อก) in the opened sale: the server suggests the books, a person ticks and confirms ----
+// Copies are issued dated to the order; a book already cut for an order is never cut twice. Orders before
+// cut_since belong to the move from the old stock app and are not cut.
+const SOLD = ['to_ship', 'confirmed']
+const cutInfo = reactive({}) // order_sn -> { status: 'loading' | 'ready' | 'error', data }
+const picked = reactive({}) // order_sn -> Set of "lineIndex:bookId"
+const cutMsg = reactive({}) // order_sn -> success text
+const bookKey = (i, b) => i + ':' + b.book_id
+async function loadCut(o) {
+  const sn = o.order_sn
+  cutInfo[sn] = { status: 'loading', data: cutInfo[sn]?.data ?? null }
+  try {
+    const d = await api.shopeeCutInfo(sn)
+    const done = new Set(d.cut.map((m) => m.book_id))
+    picked[sn] = new Set(d.items.flatMap((c, i) => (c.checked ? c.books.filter((b) => !done.has(b.book_id)).map((b) => bookKey(i, b)) : [])))
+    cutInfo[sn] = { status: 'ready', data: d }
+  } catch {
+    cutInfo[sn] = { status: 'error', data: null }
+  }
+}
+// the cut data of an order that can be cut (or put back), else null
+const cutOf = (o) => (cutInfo[o.order_sn]?.status === 'ready' && cutInfo[o.order_sn].data.cuttable ? cutInfo[o.order_sn].data : null)
+const cutIds = (d) => new Set(d.cut.map((m) => m.book_id))
+const needsReturn = (d) => d.status === 'cancelled' && d.cut.length && !d.returned
+const openBooks = (d) => { const done = cutIds(d); return d.items.some((c) => c.books.some((b) => b.ok && !done.has(b.book_id))) }
+function pick(o, i, b) {
+  const s = picked[o.order_sn]
+  const k = bookKey(i, b)
+  if (s.has(k)) s.delete(k)
+  else s.add(k)
+}
+// the lines to send: one per book (a book named by two lines of one order adds up)
+function chosen(o) {
+  const d = cutOf(o)
+  if (!d) return []
+  const byBook = new Map()
+  d.items.forEach((c, i) => c.books.forEach((b) => {
+    if (!picked[o.order_sn]?.has(bookKey(i, b))) return
+    const prev = byBook.get(b.book_id)
+    byBook.set(b.book_id, prev
+      ? { ...prev, quantity: prev.quantity + b.copies, total: prev.total + b.unit_price * b.copies }
+      : { book_id: b.book_id, quantity: b.copies, total: b.unit_price * b.copies })
+  }))
+  return [...byBook.values()].map((l) => ({ book_id: l.book_id, quantity: l.quantity, unit_price: Math.round((l.total / l.quantity) * 100) / 100 }))
+}
+const copiesOf = (o) => chosen(o).reduce((s, l) => s + l.quantity, 0)
+// list badge: cut, to put back, or still to cut
+const sinceAt = computed(() => (orders.data.value?.cut_since ? new Date(orders.data.value.cut_since + 'T00:00:00+07:00') : null))
+function cutBadge(o) {
+  if (o.direction !== 'sale') return null
+  if (o.status === 'cancelled') return o.cut_units && !o.returned ? ['cut.badgeReturn', 'bg-danger/10 text-danger'] : null
+  if (o.cut_units) return ['cut.badgeDone', 'bg-success/10 text-success']
+  if (SOLD.includes(o.status) && sinceAt.value && o.ordered_at && new Date(o.ordered_at) >= sinceAt.value) return ['cut.badgeTodo', 'bg-secondary text-ink/70']
+  return null
+}
+
+const confirm = ref(null) // { kind: 'cut' | 'return', order }
+const errorText = ref('')
+async function runCut() {
+  const o = confirm.value.order
+  const n = copiesOf(o)
+  errorText.value = ''
+  try {
+    await api.shopeeCutOrder(o.order_sn, chosen(o))
+  } catch (e) {
+    errorText.value = /not enough stock/.test(e.reason ?? '') ? t('cut.errStock') : /already cut/.test(e.reason ?? '') ? t('cut.errDone') : t('cut.errSave')
+    throw e
+  }
+  o.cut_units = (o.cut_units ?? 0) + n
+  cutMsg[o.order_sn] = t('cut.saved', { n: num(n), order: o.order_sn })
+  loadCut(o)
+}
+async function runReturn() {
+  const o = confirm.value.order
+  errorText.value = ''
+  try { await api.shopeeReturnOrder(o.order_sn) } catch (e) { errorText.value = t('cut.errSave'); throw e }
+  o.returned = true
+  cutMsg[o.order_sn] = t('cut.returned', { order: o.order_sn })
+  loadCut(o)
+}
+const KIND = { set: 'cut.kSet', partial: 'cut.kPartial', card: 'cut.kCard', no_match: 'cut.kNoMatch', not_in_inventory: 'cut.kNotIn', volume_unknown: 'cut.kVolUnknown' }
+const vol = (b) => (b.volume_label ? t('sp.vol', { v: b.volume_label }) : t('cut.single'))
 const sel = 'h-10 rounded-xl border border-line bg-surface px-3 pr-2 text-sm font-semibold focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30'
 </script>
 
@@ -76,7 +163,6 @@ const sel = 'h-10 rounded-xl border border-line bg-surface px-3 pr-2 text-sm fon
     <div class="ml-auto flex flex-col items-end gap-2">
     <div class="flex flex-wrap justify-end gap-2">
       <RouterLink to="/shopee/report" class="btn"><Icon name="chart" :size="16" />{{ t('rpt.title') }}</RouterLink>
-      <RouterLink to="/shopee/stock-cut" class="btn btn-primary"><Icon name="upload" :size="16" />{{ t('cut.title') }}</RouterLink>
     </div>
     <p v-if="summary.data.value?.last_sync_at" class="flex items-center gap-1.5 text-xs text-ink/60"><Icon name="refresh" :size="14" />{{ t('sp.lastSync') }} {{ fmtDateTime(summary.data.value.last_sync_at) }}</p>
     </div>
@@ -119,7 +205,7 @@ const sel = 'h-10 rounded-xl border border-line bg-surface px-3 pr-2 text-sm fon
   </StateBox>
   <StateBox v-else-if="!items.length" icon="box" :title="t('sp.emptyTitle')" :body="t('sp.emptyBody')" />
   <template v-else>
-    <div class="card overflow-x-auto">
+    <div class="card relative overflow-x-auto">
       <table class="w-full min-w-[56rem] text-sm">
         <thead class="border-b border-line bg-secondary/40 text-left text-xs text-ink/70">
           <tr>
@@ -134,13 +220,14 @@ const sel = 'h-10 rounded-xl border border-line bg-surface px-3 pr-2 text-sm fon
         </thead>
         <tbody>
           <template v-for="o in items" :key="o.order_sn">
-            <tr class="cursor-pointer border-b border-line align-top last:border-0 hover:bg-secondary/20" :class="open === o.order_sn ? 'bg-secondary/30' : ''" @click="toggle(o.order_sn)">
+            <tr class="cursor-pointer border-b border-line align-top last:border-0 hover:bg-secondary/20" :class="open === o.order_sn ? 'bg-secondary/30' : ''" @click="toggle(o)">
               <td class="whitespace-nowrap px-4 py-3 text-ink/80">{{ o.ordered_at ? fmtDateTime(o.ordered_at) : '–' }}</td>
               <td class="px-4 py-3">
                 <p class="font-mono text-xs font-semibold">{{ o.order_sn }}</p>
                 <p class="mt-0.5 flex flex-wrap gap-1 text-xs">
                   <span class="rounded px-1.5 py-0.5 font-medium" :class="o.direction === 'sale' ? 'bg-primary/10 text-primary' : 'bg-violet-500/10 text-violet-600'">{{ t(o.direction === 'sale' ? 'sp.sale' : 'sp.purchase') }}</span>
                   <span v-if="o.cod" class="rounded bg-warning/10 px-1.5 py-0.5 font-medium text-warning">{{ t('sp.cod') }}</span>
+                  <span v-if="cutBadge(o)" class="rounded px-1.5 py-0.5 font-medium" :class="cutBadge(o)[1]">{{ t(cutBadge(o)[0]) }}</span>
                 </p>
               </td>
               <td class="px-4 py-3"><span class="inline-block whitespace-nowrap rounded-full px-2 py-1 text-xs font-semibold leading-none text-white" :class="STATUS[o.status]?.cls">{{ t(STATUS[o.status]?.key ?? 'sp.st.other') }}</span></td>
@@ -155,7 +242,7 @@ const sel = 'h-10 rounded-xl border border-line bg-surface px-3 pr-2 text-sm fon
               <td class="whitespace-nowrap px-4 py-3 text-right font-semibold tabular-nums">{{ o.total == null ? '–' : baht(o.total) }}</td>
               <td class="px-2 py-2.5 text-right">
                 <button type="button" class="grid size-8 place-items-center rounded-lg text-ink/60 hover:bg-secondary hover:text-primary" :aria-expanded="open === o.order_sn" :aria-controls="'items-' + o.order_sn"
-                  :aria-label="(open === o.order_sn ? t('sp.hide') : t('sp.showItems')) + ' ' + o.order_sn" @click.stop="toggle(o.order_sn)">
+                  :aria-label="(open === o.order_sn ? t('sp.hide') : t('sp.showItems')) + ' ' + o.order_sn" @click.stop="toggle(o)">
                   <Icon name="chevronDown" :size="16" class="transition-transform" :class="open === o.order_sn ? 'rotate-180' : ''" />
                 </button>
               </td>
@@ -179,7 +266,31 @@ const sel = 'h-10 rounded-xl border border-line bg-surface px-3 pr-2 text-sm fon
                           <td class="px-3 py-2 text-ink/50">{{ i + 1 }}</td>
                           <td class="px-3 py-2">
                             <p class="font-medium">{{ it.name }}</p><p v-if="it.option" class="text-ink/60">{{ it.option }}</p>
-                            <div v-if="it.match" class="mt-1.5 rounded-md border border-line bg-bg/60 p-2">
+                            <div v-if="cutOf(o)?.items[i]" class="mt-1.5 space-y-1.5">
+                              <p v-if="KIND[cutOf(o).items[i].kind]" class="flex items-center gap-1.5 font-medium" :class="cutOf(o).items[i].books.length ? 'text-warning' : 'text-ink/60'">
+                                <Icon :name="cutOf(o).items[i].books.length ? 'info' : 'alert'" :size="13" />{{ t(KIND[cutOf(o).items[i].kind], { v: cutOf(o).items[i].missing.join(', ') }) }}
+                                <RouterLink v-if="!cutOf(o).items[i].books.length" :to="cutOf(o).items[i].kind === 'card' ? '/cards/issue' : '/books/issue'" class="ml-1 text-primary hover:underline">{{ t('cut.manual') }}</RouterLink>
+                              </p>
+                              <div v-if="cutOf(o).items[i].books.length" class="flex flex-wrap gap-2">
+                                <label v-for="b in cutOf(o).items[i].books" :key="b.book_id"
+                                  class="flex min-w-[12rem] max-w-full items-center gap-2 rounded-md border p-1.5 pr-2 transition-colors"
+                                  :class="cutIds(cutOf(o)).has(b.book_id) ? 'border-success/40 bg-success/5' : picked[o.order_sn]?.has(bookKey(i, b)) ? 'border-primary bg-secondary/50' : 'border-line bg-surface'">
+                                  <input v-if="!cutIds(cutOf(o)).has(b.book_id)" type="checkbox" class="size-4" :disabled="!b.ok || o.status === 'cancelled'"
+                                    :checked="picked[o.order_sn]?.has(bookKey(i, b))" @change="pick(o, i, b)">
+                                  <Icon v-else name="check" :size="16" class="text-success" />
+                                  <Cover :src="b.cover_url" :title="cutOf(o).items[i].set?.title" :volume="b.volume_label" class="h-10 w-7 shrink-0 rounded" />
+                                  <span class="min-w-0 flex-1 space-y-0.5 leading-tight">
+                                    <span class="block font-semibold">{{ vol(b) }} <span class="font-normal text-ink/70">× {{ b.copies }} · {{ baht(b.unit_price) }}</span></span>
+                                    <span v-if="cutIds(cutOf(o)).has(b.book_id)" class="block text-success">{{ t('cut.bookDone') }}</span>
+                                    <span v-else-if="b.stock == null" class="block text-ink/60">{{ t('cut.uncounted') }}</span>
+                                    <span v-else-if="!b.ok" class="block text-danger">{{ t('cut.short', { n: b.stock }) }}</span>
+                                    <span v-else class="block text-ink/60">{{ t('sp.left', { n: b.stock }) }}</span>
+                                    <span v-if="b.changed_after && !cutIds(cutOf(o)).has(b.book_id)" class="block text-warning">{{ t('cut.changedAfter') }}</span>
+                                  </span>
+                                </label>
+                              </div>
+                            </div>
+                            <div v-else-if="it.match" class="mt-1.5 rounded-md border border-line bg-bg/60 p-2">
                               <p class="flex flex-wrap items-center gap-1 text-ink/70"><Icon name="book" :size="13" />{{ t('sp.inStock') }} <span class="font-semibold text-ink">{{ it.match.set.title }}</span></p>
                               <ul v-if="it.match.books.length" class="mt-1.5 flex flex-wrap gap-2">
                                 <li v-for="b in it.match.books" :key="b.id" class="flex items-center gap-2 rounded-md border border-line bg-surface p-1 pr-2">
@@ -207,6 +318,29 @@ const sel = 'h-10 rounded-xl border border-line bg-surface px-3 pr-2 text-sm fon
                         <tr v-if="!o.items.length"><td colspan="5" class="px-3 py-3 text-center text-ink/60">{{ t('sp.noItems') }}</td></tr>
                       </tbody>
                     </table>
+                    <!-- stock cut for this sale -->
+                    <div v-if="o.direction === 'sale' && cutInfo[o.order_sn]" class="space-y-2 border-t border-line p-3">
+                      <p v-if="cutMsg[o.order_sn]" role="status" class="msg-in flex items-center gap-1.5 font-semibold text-success"><Icon name="check" :size="16" />{{ cutMsg[o.order_sn] }}</p>
+                      <p v-if="cutInfo[o.order_sn].status === 'loading' && !cutInfo[o.order_sn].data" class="skeleton h-8"></p>
+                      <p v-else-if="cutInfo[o.order_sn].status === 'error'" class="flex items-center gap-2 text-danger"><Icon name="alert" :size="14" />{{ t('cut.loadErr') }}
+                        <button type="button" class="btn ml-auto" @click="loadCut(o)">{{ t('action.retry') }}</button></p>
+                      <p v-else-if="cutInfo[o.order_sn].data?.reason === 'before_start' && SOLD.includes(o.status)" class="flex items-center gap-1.5 text-ink/60">
+                        <Icon name="info" :size="14" />{{ t('cut.beforeStart', { date: cutInfo[o.order_sn].data.since }) }}</p>
+                      <template v-else-if="cutOf(o)">
+                        <p v-if="needsReturn(cutOf(o))" role="alert" class="flex flex-wrap items-center gap-2 rounded-lg bg-danger-soft p-2.5 font-medium text-danger">
+                          <Icon name="alert" :size="16" />{{ t('cut.cancelledAfter') }}
+                          <button type="button" class="btn btn-danger ml-auto" @click="errorText = ''; confirm = { kind: 'return', order: o }">{{ t('cut.return') }}</button>
+                        </p>
+                        <div v-else-if="o.status !== 'cancelled' && openBooks(cutOf(o))" class="flex flex-wrap items-center justify-end gap-3">
+                          <span v-if="cutOf(o).cut.length" class="mr-auto font-semibold text-warning">{{ t('cut.isPartly') }}</span>
+                          <span class="text-ink/70">{{ t('cut.selected', { n: num(copiesOf(o)) }) }}</span>
+                          <button type="button" class="btn btn-primary" :disabled="!copiesOf(o)" @click="errorText = ''; confirm = { kind: 'cut', order: o }">
+                            <Icon name="upload" :size="16" />{{ t('cut.cut', { n: num(copiesOf(o)) }) }}
+                          </button>
+                        </div>
+                        <p v-else-if="cutOf(o).cut.length" class="flex items-center gap-1.5 font-semibold text-success"><Icon name="check" :size="16" />{{ t('cut.isDone') }}</p>
+                      </template>
+                    </div>
                   </div>
                   <div class="space-y-3 text-xs">
                     <dl class="space-y-1 rounded-lg border border-line bg-surface p-3">
@@ -232,6 +366,11 @@ const sel = 'h-10 rounded-xl border border-line bg-surface px-3 pr-2 text-sm fon
         </tbody>
       </table>
     </div>
+    <ConfirmDialog v-if="confirm?.kind === 'cut'" tone="primary" :title="t('cut.confirmTitle')"
+      :body="t('cut.confirmBody', { n: num(copiesOf(confirm.order)), order: confirm.order.order_sn, date: fmtDateTime(confirm.order.ordered_at) })"
+      :confirm-label="t('cut.cut', { n: num(copiesOf(confirm.order)) })" :error-text="errorText" :on-confirm="runCut" @close="confirm = null" />
+    <ConfirmDialog v-if="confirm?.kind === 'return'" tone="primary" :title="t('cut.returnTitle')"
+      :body="t('cut.returnBody', { order: confirm.order.order_sn })" :confirm-label="t('cut.return')" :error-text="errorText" :on-confirm="runReturn" @close="confirm = null" />
     <div class="flex flex-wrap items-center gap-3">
       <p class="text-sm text-ink/70">{{ t('mv.showing', { a: (page - 1) * LIMIT + 1, b: (page - 1) * LIMIT + items.length, n: orders.data.value.total }) }}</p>
       <Pager inline :page="page" :pages="pages" @go="go" />

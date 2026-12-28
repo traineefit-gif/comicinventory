@@ -132,12 +132,14 @@ router.get('/orders', async (req, res) => {
   const total = (await query(`SELECT count(*)::int AS n FROM "TD_shopee_orders" ${w}`, params)).rows[0].n
   const { rows } = await query(
     `SELECT o.order_sn, o.direction, o.status, o.counterparty, o.cod, o.ordered_at, o.items, o.subtotal, o.shipping, o.total, o.last_email_at,
+            (SELECT coalesce(sum(m.quantity), 0)::int FROM "TD_stock_movements" m WHERE m.activity = 'issue' AND m.note = 'Shopee ' || o.order_sn) AS cut_units,
+            EXISTS (SELECT 1 FROM "TD_stock_movements" m WHERE m.activity = 'receive' AND m.note = 'Shopee ' || o.order_sn || ' (ยกเลิก)') AS returned,
             coalesce((SELECT json_agg(json_build_object('status', e.status, 'at', e.received_at) ORDER BY e.received_at)
                         FROM "TD_shopee_emails" e WHERE e.order_sn = o.order_sn), '[]') AS history
        FROM "TD_shopee_orders" o ${w}
       ORDER BY coalesce(o.ordered_at, o.last_email_at) DESC, o.id DESC LIMIT ${limit} OFFSET ${offset}`, params)
   await attachMatches(rows)
-  res.json({ items: rows, total })
+  res.json({ items: rows, total, cut_since: CUT_SINCE })
 })
 
 // ---- which inventory books each order line refers to (read only: stock is not changed) ----
@@ -190,27 +192,34 @@ async function attachMatches(orders) {
 // ---- stock cut from Shopee sales (ตัดสต็อกจากคำสั่ง Shopee) ----
 // A book of a sale is cut once it is issued with the note "Shopee <order>" (channel shopee, dated to the order);
 // a cancelled order that was cut is put back with the note "Shopee <order> (ยกเลิก)". No extra tables.
-// Orders before `since` are left alone: the stock was counted after them, so they are already off the shelf.
+// Orders before CUT_SINCE are never cut: they belong to the move from the old stock app, and the stock was
+// counted after them, so they are already off the shelf (they are only in the sales report).
 export const CUT_SINCE = '2026-12-14' // the day the shop's stock went into the system
 const SOLD = ['to_ship', 'confirmed']
-const DAY = /^\d{4}-\d{2}-\d{2}$/
 
-router.get('/stock-cut', async (req, res) => {
-  const since = DAY.test(req.query.since ?? '') ? req.query.since : CUT_SINCE
-  const { rows: orders } = await query(
-    `SELECT o.order_sn, o.status, o.ordered_at, o.items, o.total, o.counterparty,
+const SN = /^[0-9A-Z]{10,20}$/
+const sinceAt = () => new Date(CUT_SINCE + 'T00:00:00+07:00')
+
+// GET /api/shopee/stock-cut/:sn — which books the order took, for the stock cut on the Shopee orders page.
+// cuttable: a sale from CUT_SINCE on that is confirmed (or was cancelled after a cut and is not put back yet).
+router.get('/stock-cut/:sn', async (req, res) => {
+  const sn = String(req.params.sn ?? '')
+  if (!SN.test(sn)) throw new HttpError(400, 'invalid order number')
+  const o = (await query(
+    `SELECT o.order_sn, o.direction, o.status, o.ordered_at, o.items,
             (SELECT json_agg(json_build_object('book_id', m.book_id, 'card_id', m.card_id, 'quantity', m.quantity, 'unit_price', m.unit_price, 'at', m.occurred_at) ORDER BY m.id)
                FROM "TD_stock_movements" m WHERE m.activity = 'issue' AND m.note = 'Shopee ' || o.order_sn) AS cut,
             EXISTS (SELECT 1 FROM "TD_stock_movements" m WHERE m.activity = 'receive' AND m.note = 'Shopee ' || o.order_sn || ' (ยกเลิก)') AS returned
-       FROM "TD_shopee_orders" o
-      WHERE o.direction = 'sale' AND o.ordered_at >= ($1::date::timestamp AT TIME ZONE 'Asia/Bangkok')
-        AND (o.status = ANY($2::text[]) OR o.status = 'cancelled')
-      ORDER BY o.ordered_at, o.id`, [since, SOLD])
-  // a cancelled order only matters here when it was cut and not put back yet
-  const shown = orders.filter((o) => SOLD.includes(o.status) || (o.cut && !o.returned))
+       FROM "TD_shopee_orders" o WHERE o.order_sn = $1`, [sn])).rows[0]
+  if (!o) throw new HttpError(404, 'order not found')
+  const reason = o.direction !== 'sale' ? 'purchase'
+    : !o.ordered_at || o.ordered_at < sinceAt() ? 'before_start'
+      : SOLD.includes(o.status) || (o.status === 'cancelled' && o.cut && !o.returned) ? null : 'status'
+  const out = { order_sn: o.order_sn, status: o.status, ordered_at: o.ordered_at, since: CUT_SINCE, cuttable: !reason, reason, cut: o.cut ?? [], returned: o.returned, items: [] }
+  if (reason) return res.json(out)
 
   const index = await seriesIndex()
-  const lines = shown.flatMap((o) => (o.items ?? []).map((it) => ({ o, it, set: it?.name ? matchSet(it.name, index) : null })))
+  const lines = (o.items ?? []).map((it) => ({ it, set: it?.name ? matchSet(it.name, index) : null }))
   const setIds = [...new Set(lines.filter((l) => l.set).map((l) => String(l.set.id)))]
   const bySet = new Map()
   if (setIds.length) {
@@ -227,17 +236,17 @@ router.get('/stock-cut', async (req, res) => {
       bySet.get(k).push(b)
     }
   }
-  for (const { o, it, set } of lines) {
-    it.cut = suggestLine(it, set, set ? bySet.get(String(set.id)) ?? [] : [], o.ordered_at?.toISOString?.() ?? o.ordered_at)
-    it.cut.set = set && { id: set.id, title: set.title_jp || set.title_en || set.title_th }
-  }
-  res.json({ since, orders: shown })
+  out.items = lines.map(({ it, set }) => ({
+    ...suggestLine(it, set, set ? bySet.get(String(set.id)) ?? [] : [], o.ordered_at.toISOString()),
+    set: set && { id: set.id, title: set.title_jp || set.title_en || set.title_th },
+  }))
+  res.json(out)
 })
 
 // Body { lines: [{ book_id, quantity, unit_price }] }: issue those copies for the order, dated to the order.
 router.post('/stock-cut/:sn', async (req, res) => {
   const sn = String(req.params.sn ?? '')
-  if (!/^[0-9A-Z]{10,20}$/.test(sn)) throw new HttpError(400, 'invalid order number')
+  if (!SN.test(sn)) throw new HttpError(400, 'invalid order number')
   const raw = req.body?.lines
   if (!Array.isArray(raw) || !raw.length || raw.length > 60) throw new HttpError(400, 'lines must be 1-60 books')
   const lines = raw.map((l) => {
@@ -252,6 +261,7 @@ router.post('/stock-cut/:sn', async (req, res) => {
     const order = (await c.query(`SELECT order_sn, direction, status, ordered_at FROM "TD_shopee_orders" WHERE order_sn = $1 FOR UPDATE`, [sn])).rows[0]
     if (!order || order.direction !== 'sale') throw new HttpError(404, 'order not found')
     if (!SOLD.includes(order.status)) throw new HttpError(409, 'order is not a confirmed sale')
+    if (!order.ordered_at || order.ordered_at < sinceAt()) throw new HttpError(409, 'order is before the stock cut start')
     // a book already issued for this order is not issued again (the rest of the order may still be cut)
     const done = await c.query(`SELECT 1 FROM "TD_stock_movements" WHERE activity = 'issue' AND note = $1 AND book_id = ANY($2::bigint[]) LIMIT 1`,
       [cutNote(sn), lines.map((l) => l.bookId)])
@@ -285,7 +295,7 @@ router.post('/stock-cut/:sn', async (req, res) => {
 // A cut order that Shopee then cancelled: put every copy back on the shelf it came from.
 router.post('/stock-cut/:sn/return', async (req, res) => {
   const sn = String(req.params.sn ?? '')
-  if (!/^[0-9A-Z]{10,20}$/.test(sn)) throw new HttpError(400, 'invalid order number')
+  if (!SN.test(sn)) throw new HttpError(400, 'invalid order number')
   const out = await tx(async (c) => {
     const order = (await c.query(`SELECT status FROM "TD_shopee_orders" WHERE order_sn = $1 FOR UPDATE`, [sn])).rows[0]
     if (!order) throw new HttpError(404, 'order not found')
