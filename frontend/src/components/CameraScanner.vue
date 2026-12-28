@@ -6,7 +6,8 @@ import Modal from '@/components/Modal.vue'
 import { holdAwake } from '@/stores/idle.js'
 
 // Camera barcode scanner (phones / laptops). Needs HTTPS or localhost, and the user's permission.
-// Uses the browser's BarcodeDetector when it exists (Chrome, Edge, Android); otherwise loads ZXing from the local bundle.
+// Uses the browser's BarcodeDetector when it exists (Chrome, Edge, Android); otherwise loads ZXing from the local bundle
+// (Safari and every browser on iPhone / iPad), reading only the middle of the frame.
 const modes = {
   shelf: { formats: ['qr_code'], title: 'cam.shelfTitle', aim: 'cam.shelfAim' },
   book: { formats: ['ean_13'], title: 'cam.bookTitle', aim: 'cam.bookAim' },
@@ -79,19 +80,53 @@ async function nativeScanner() {
   } catch { return null }
 }
 
-async function imageDecoder() {
+// ZXing, for browsers without BarcodeDetector (Safari on iPhone / iPad, and every iOS browser).
+// decodeWithState keeps the hints: decode() without hints would reset them and try every format there is.
+async function zxingReader(tryHarder) {
   const zxing = await import('@zxing/library')
   const reader = new zxing.MultiFormatReader()
   reader.setHints(new Map([
     [zxing.DecodeHintType.POSSIBLE_FORMATS, formats.map(format => zxing.BarcodeFormat[format.toUpperCase()])],
-    [zxing.DecodeHintType.TRY_HARDER, true],
+    ...(tryHarder ? [[zxing.DecodeHintType.TRY_HARDER, true]] : []),
   ]))
   return canvas => {
     try {
       const source = new zxing.HTMLCanvasElementLuminanceSource(canvas)
-      const code = reader.decode(new zxing.BinaryBitmap(new zxing.HybridBinarizer(source)))
+      const code = reader.decodeWithState(new zxing.BinaryBitmap(new zxing.HybridBinarizer(source)))
       return readCode(code.getText(), zxing.BarcodeFormat[code.getBarcodeFormat()]?.toLowerCase())
     } catch { return undefined }
+  }
+}
+// a still image: read hard (any row, also turned)
+const imageDecoder = () => zxingReader(true)
+
+// The live camera without BarcodeDetector: read only the middle of the frame, where the aim box is, at the camera's
+// own resolution (shrinking the whole frame left too few pixels per bar), and without TRY_HARDER, which is slow.
+// For barcodes every other frame reads the middle turned 90°, so a book held sideways is read too.
+async function liveDecoder() {
+  const decode = await zxingReader(false)
+  const canvas = document.createElement('canvas')
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  const qr = formats.includes('qr_code')
+  const MAX = qr ? 800 : 960 // a book barcode across a third of the frame still gets ~3 px per bar
+  let turned = false
+  return frame => {
+    const fw = frame.videoWidth, fh = frame.videoHeight
+    if (!fw || !fh) return undefined
+    let sw, sh
+    if (qr) sw = sh = Math.round(Math.min(fw, fh) * 0.7)
+    else if (!turned) { sw = Math.round(fw * 0.9); sh = Math.round(Math.min(fh * 0.3, sw * 0.4)) }
+    else { sh = Math.round(fh * 0.9); sw = Math.round(Math.min(fw * 0.3, sh * 0.4)) }
+    const sx = Math.round((fw - sw) / 2), sy = Math.round((fh - sh) / 2)
+    const scale = Math.min(1, MAX / Math.max(sw, sh))
+    const w = Math.max(1, Math.round(sw * scale)), h = Math.max(1, Math.round(sh * scale))
+    const [cw, ch] = turned ? [h, w] : [w, h]
+    if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch }
+    // turned: rotate 90° clockwise so the upright bars lie across the canvas
+    ctx.setTransform(...(turned ? [0, 1, -1, 0, h, 0] : [1, 0, 0, 1, 0, 0]))
+    ctx.drawImage(frame, sx, sy, sw, sh, 0, 0, w, h)
+    if (!qr) turned = !turned
+    return decode(canvas)
   }
 }
 
@@ -160,8 +195,14 @@ function capturePhoto() {
 const releaseAwake = holdAwake() // scanning needs no taps, so the screen saver waits while the camera is open
 onMounted(async () => {
   if (!navigator.mediaDevices?.getUserMedia || !window.isSecureContext) return fail('cam.insecure')
+  // without BarcodeDetector ZXing reads the picture itself: ask for a sharper one (iPhone otherwise often gives 640×480)
+  const native = props.mode === 'photo' ? null : await nativeScanner()
+  const sharp = props.mode !== 'photo' && !native
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' }, ...(sharp && { width: { ideal: 1920 }, height: { ideal: 1080 } }) },
+      audio: false,
+    })
   } catch (e) {
     return fail(e.name === 'NotFoundError' || e.name === 'OverconstrainedError' ? 'cam.noCamera' : 'cam.denied')
   }
@@ -172,19 +213,12 @@ onMounted(async () => {
   statusKey.value = aim
   if (props.mode === 'photo') return
 
-  let detect = await nativeScanner()
+  let detect = native
   if (!detect) {
-    try {
-      const decode = await imageDecoder()
-      const canvas = document.createElement('canvas')
-      const ctx = canvas.getContext('2d', { willReadFrequently: true })
-      detect = frame => {
-        const w = 640, h = Math.round((frame.videoHeight / frame.videoWidth) * w) || 480
-        canvas.width = w; canvas.height = h; ctx.drawImage(frame, 0, 0, w, h)
-        return decode(canvas)
-      }
-    } catch { stream?.getTracks().forEach(track => track.stop()); return fail('cam.libError') }
+    try { detect = await liveDecoder() } catch { stream?.getTracks().forEach(track => track.stop()); return fail('cam.libError') }
   }
+  // the device's own detector is light at 5 reads a second; ZXing runs on the page, so it gets a short breather
+  const gap = native ? 200 : 60
   const tick = async () => {
     if (closed) return
     try {
@@ -195,7 +229,7 @@ onMounted(async () => {
         if (!props.continuous) return
       }
     } catch { /* try next frame */ }
-    if (!closed) timer = setTimeout(tick, 200)
+    if (!closed) timer = setTimeout(tick, gap)
   }
   tick()
 })
