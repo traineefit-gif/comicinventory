@@ -24,7 +24,7 @@ GRANT USAGE ON SCHEMA "DB_comic_inventory" TO inventory_runtime;
 SET LOCAL search_path = "DB_comic_inventory";
 
 -- read only
-GRANT SELECT ON "SD_locations_status", "SD_books_stock", "SD_cards_stock" TO inventory_runtime;
+GRANT SELECT ON "SD_locations_status", "SD_books_stock", "SD_cards_stock", "TD_sales_records" TO inventory_runtime;
 -- full row maintenance
 GRANT SELECT, INSERT, UPDATE, DELETE ON
   "MD_books", "MD_cards", "MD_card_sets", "MD_locations", "TD_book_inventory",
@@ -45,7 +45,7 @@ DECLARE t text;
 BEGIN
   FOREACH t IN ARRAY ARRAY['MD_books', 'MD_book_sets', 'MD_cards', 'MD_card_sets', 'MD_locations', 'TD_book_inventory',
     'TD_stock_movements', 'TD_stock_receipts', 'TD_stock_receipt_items', 'TD_price_history', 'TD_card_price_assessments',
-    'TD_deletion_log', 'TD_shopee_orders', 'TD_shopee_emails', 'SYS_sessions', 'SYS_login_challenges', 'SYS_rate_limits', 'SYS_settings']
+    'TD_deletion_log', 'TD_shopee_orders', 'TD_shopee_emails', 'SYS_sessions', 'SYS_login_challenges', 'SYS_rate_limits', 'SYS_settings', 'TD_sales_records']
   LOOP
     EXECUTE format('DROP POLICY IF EXISTS inventory_runtime_all ON "DB_comic_inventory".%I', t);
     EXECUTE format('CREATE POLICY inventory_runtime_all ON "DB_comic_inventory".%I FOR ALL TO inventory_runtime USING (true) WITH CHECK (true)', t);

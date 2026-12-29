@@ -59,3 +59,14 @@ pg_restore --exit-on-error --single-transaction --no-owner --no-acl -d $env:EMPT
 4. ทุกการแก้บันทึกใน `backend/.data/staff-admin.log` (ใคร แก้ใคร ช่องไหน) เว็บคลังเห็นสิทธิ์และสถานะใหม่ภายในประมาณ 30 วินาที
 
 เครื่องมือนี้ฟังเฉพาะ 127.0.0.1 และไม่ยอมเริ่มเมื่อ `NODE_ENV=production`
+
+## รายงานการขาย
+
+หน้า `/sales` และ `/sales/shopee` อ่านจากตาราง `TD_sales_records` (migration 017) ซึ่งนำเข้าจาก `รายงานการขาย_Comic.xlsx` และ `Comic_selling.xlsx` ที่โฟลเดอร์ราก ไฟล์ทั้งสองไม่เข้า Git
+
+```powershell
+npm run db:import-sales --prefix backend              # ตรวจไฟล์อย่างเดียว
+npm run db:import-sales --prefix backend -- --apply   # แทนที่ข้อมูลเดิมทั้งหมดใน transaction เดียว
+```
+
+การเทียบกับเมล Shopee จับคู่ใหม่จาก `TD_shopee_orders` ทุกครั้งที่เปิดหน้า (แคช 1 นาที) จึงไม่ต้องนำเข้าใหม่เมื่อมีเมลเพิ่ม

@@ -26,6 +26,7 @@ const items = [
   { to: '/stock-count', key: 'nav.count', icon: 'clipboard' },
   { to: '/movements', key: 'nav.movements', icon: 'history' },
   { to: '/reports', key: 'nav.reports', icon: 'chart', section: 'nav.reporting' },
+  { to: '/sales', key: 'sr.title', icon: 'money', children: [{ to: '/sales/shopee', key: 'sr.compareNav', icon: 'copy' }] },
   { to: '/shopee', key: 'nav.shopee', icon: 'box', children: [{ to: '/shopee/report', key: 'rpt.title', icon: 'chart' }] },
   { to: '/deletions', key: 'nav.deletions', icon: 'trash' },
 ]

@@ -19,6 +19,7 @@ const deletionLogSql = readFileSync(new URL('../migrations/013_deletion_log.sql'
 const deletionRestoreSql = readFileSync(new URL('../migrations/014_deletion_restore.sql', import.meta.url), 'utf8')
 const foreignKeyIndexesSql = readFileSync(new URL('../migrations/015_foreign_key_indexes.sql', import.meta.url), 'utf8')
 const shopSettingsSql = readFileSync(new URL('../migrations/016_shop_settings.sql', import.meta.url), 'utf8')
+const salesRecordsSql = readFileSync(new URL('../migrations/017_sales_records.sql', import.meta.url), 'utf8')
 const cmd = process.argv[2]
 const config = databaseConfig()
 const url = new URL(config.connectionString)
@@ -86,6 +87,7 @@ try {
   await client.query(deletionRestoreSql)
   await client.query(foreignKeyIndexesSql)
   await client.query(shopSettingsSql)
+  await client.query(salesRecordsSql)
   await client.query('COMMIT')
   console.log(exists ? 'Baseline v1 checked and migrations applied' : 'Baseline v1 and migrations installed')
 } catch (e) {

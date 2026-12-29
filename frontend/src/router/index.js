@@ -19,6 +19,8 @@ export const routes = [
   { path: '/shopee', component: () => import('@/views/ShopeeOrders.vue') },
   { path: '/shopee/stock-cut', redirect: '/shopee' }, // the stock cut now lives in the order rows
   { path: '/shopee/report', component: () => import('@/views/ShopeeReport.vue') },
+  { path: '/sales', component: () => import('@/views/SalesReport.vue') },
+  { path: '/sales/shopee', component: () => import('@/views/SalesCompare.vue') },
   { path: '/deletions', component: () => import('@/views/Deletions.vue') },
   { path: '/:pathMatch(.*)*', redirect: '/' },
 ]
