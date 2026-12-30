@@ -39,11 +39,13 @@ try {
       await all(`SELECT o.order_sn, o.direction, o.status, o.ordered_at,
                         (SELECT coalesce(sum((it->>'price')::numeric * (it->>'quantity')::int), 0) FROM jsonb_array_elements(o.items) it) AS gross
                    FROM "TD_shopee_orders" o WHERE o.order_sn = ANY($1)`, [[...new Set(lines.map((l) => l.order_sn))]]),
-      await all('SELECT id, isbn FROM "MD_books"'), cutStart())
+      await all('SELECT id, isbn FROM "MD_books"'),
+      await all('SELECT id, title, set_code, product_type, ean13 FROM "MD_cards" ORDER BY id'), cutStart())
     rows = found.rows
     const baht = Math.round(rows.reduce((s, r) => s + r.quantity * r.unit_price * 100, 0)) / 100
     console.log({ rows: rows.length, copies: rows.reduce((s, r) => s + r.quantity, 0), orders: new Set(rows.map((r) => r.order_sn)).size, baht,
-      marked_wrong: counts.wrong, remarks_unanswered: counts.unchecked, still_without_a_book: counts.open })
+      cards: rows.reduce((s, r) => s + (r.card_id ? r.quantity : 0), 0),
+      marked_wrong: counts.wrong, remarks_unanswered: counts.unchecked, still_without_an_item: counts.open })
     if (found.problems.length) {
       console.error(found.problems.slice(0, 20).join('\n'))
       throw new Error(`${found.problems.length} problems in the file`)
@@ -58,10 +60,10 @@ try {
     const gone = (await client.query('DELETE FROM "TD_stock_movements" WHERE history_only')).rowCount
     if (rows.length) {
       const saved = await client.query(
-        `INSERT INTO "TD_stock_movements" (activity, book_id, quantity, unit_price, purpose, note, operator, issue_channel, occurred_at, history_only)
-         SELECT 'issue', r.book_id, r.quantity, r.unit_price, 'sale', r.note, r.operator, 'shopee', r.occurred_at, true
-           FROM jsonb_to_recordset($1::jsonb) AS r(book_id bigint, quantity int, unit_price numeric, note text, operator text, occurred_at timestamptz)
-          ORDER BY r.occurred_at, r.note, r.book_id`, [JSON.stringify(rows)])
+        `INSERT INTO "TD_stock_movements" (activity, book_id, card_id, quantity, unit_price, purpose, note, operator, issue_channel, occurred_at, history_only)
+         SELECT 'issue', r.book_id, r.card_id, r.quantity, r.unit_price, 'sale', r.note, r.operator, 'shopee', r.occurred_at, true
+           FROM jsonb_to_recordset($1::jsonb) AS r(book_id bigint, card_id bigint, quantity int, unit_price numeric, note text, operator text, occurred_at timestamptz)
+          ORDER BY r.occurred_at, r.note, r.book_id, r.card_id`, [JSON.stringify(rows)])
       if (saved.rowCount !== rows.length) throw new Error('Not every row was saved')
     }
     if (await untouched() !== before) throw new Error('Stock would have changed')
