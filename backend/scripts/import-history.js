@@ -59,8 +59,8 @@ try {
     if (rows.length) {
       const saved = await client.query(
         `INSERT INTO "TD_stock_movements" (activity, book_id, quantity, unit_price, purpose, note, operator, issue_channel, occurred_at, history_only)
-         SELECT 'issue', r.book_id, r.quantity, r.unit_price, 'sale', r.note, 'บันทึกย้อนหลัง', 'shopee', r.occurred_at, true
-           FROM jsonb_to_recordset($1::jsonb) AS r(book_id bigint, quantity int, unit_price numeric, note text, occurred_at timestamptz)
+         SELECT 'issue', r.book_id, r.quantity, r.unit_price, 'sale', r.note, r.operator, 'shopee', r.occurred_at, true
+           FROM jsonb_to_recordset($1::jsonb) AS r(book_id bigint, quantity int, unit_price numeric, note text, operator text, occurred_at timestamptz)
           ORDER BY r.occurred_at, r.note, r.book_id`, [JSON.stringify(rows)])
       if (saved.rowCount !== rows.length) throw new Error('Not every row was saved')
     }

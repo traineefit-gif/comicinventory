@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { historyFromSheets, historyRows } from '../src/lib/history-workbook.js'
+import { REVIEW, historyFromSheets, historyRows } from '../src/lib/history-workbook.js'
 
 const HEAD = ['วันที่สั่งซื้อ', 'เลขคำสั่งซื้อ', 'รหัสหนังสือ', 'ISBN', 'จำนวน', 'ยอดขาย (บาท)', 'ข้อสังเกต', 'ผลตรวจ (ผิด = ไม่นำเข้า)']
 const MANUAL = ['เลขคำสั่งซื้อ', 'จำนวน', 'ยอดขาย (บาท)', 'คำตอบของคุณ (รหัสหนังสือ / ISBN)']
@@ -51,4 +51,13 @@ test('orders and books that do not fit are reported, not written', () => {
     [{}, { ordered_at: BEFORE }], [{ book: { id: 9 } }, {}], [{ isbn: B }, {}]]) assert.deepEqual(why(l, o), [0, 1])
   assert.equal(historyRows([{ ...line, amount: 1000.01 }], [order()], BOOKS, BEFORE).problems.length, 1)
   assert.deepEqual(why({}, {}), [1, 0])
+})
+
+test('each row says whether a person has checked it', () => {
+  const of = (...ok) => historyRows(historyFromSheets(book(ok)).lines, [order()], BOOKS, BEFORE).rows.map((r) => r.operator)
+  const line = (remark, mark, id = '1', isbn = A) => [null, SN, id, isbn, 1, 90, remark, mark]
+  assert.deepEqual(of(line('ชุด', null)), [REVIEW[0]])
+  assert.deepEqual(of(line(null, null)), [REVIEW[1]])
+  assert.deepEqual(of(line('ชุด', 'ถูก')), [REVIEW[2]])
+  assert.deepEqual(of(line(null, 'ถูก'), line('ชุด', null)), [REVIEW[0]]) // merged into one row: the least sure wins
 })
