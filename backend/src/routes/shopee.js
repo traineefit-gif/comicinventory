@@ -5,7 +5,7 @@ import { HttpError, likeOf, paging } from '../lib/http.js'
 import { limiter } from '../middleware/access.js'
 import { parseShopeeEmail } from '../lib/shopee-email.js'
 import { matchSet, pickBooks, titleIndex, volumesOf } from '../lib/shopee-match.js'
-import { RETURN_REASONS, cutNote, returnNote, returnReason, suggestLine } from '../lib/shopee-cut.js'
+import { CUT_SINCE, RETURN_REASONS, cutNote, cutStart, returnNote, returnReason, suggestLine } from '../lib/shopee-cut.js'
 import { money } from '../lib/validation.js'
 
 const SYNC_KEY = process.env.SHOPEE_SYNC_KEY?.trim() || ''
@@ -135,7 +135,8 @@ router.get('/orders', async (req, res) => {
   const total = (await query(`SELECT count(*)::int AS n FROM "TD_shopee_orders" ${w}`, params)).rows[0].n
   const { rows } = await query(
     `SELECT o.order_sn, o.direction, o.status, o.counterparty, o.cod, o.ordered_at, o.items, o.subtotal, o.shipping, o.total, o.last_email_at,
-            (SELECT coalesce(sum(m.quantity), 0)::int FROM "TD_stock_movements" m WHERE m.activity = 'issue' AND m.note = 'Shopee ' || o.order_sn) AS cut_units,
+            (SELECT coalesce(sum(m.quantity), 0)::int FROM "TD_stock_movements" m WHERE m.activity = 'issue' AND m.note = 'Shopee ' || o.order_sn AND NOT m.history_only) AS cut_units,
+            (SELECT coalesce(sum(m.quantity), 0)::int FROM "TD_stock_movements" m WHERE m.history_only AND m.note = 'Shopee ' || o.order_sn) AS history_units,
             (SELECT m.note FROM "TD_stock_movements" m WHERE m.activity = 'receive' AND m.note LIKE 'Shopee ' || o.order_sn || ' (%)' ORDER BY m.id LIMIT 1) AS return_note,
             coalesce((SELECT json_agg(json_build_object('status', e.status, 'at', e.received_at) ORDER BY e.received_at)
                         FROM "TD_shopee_emails" e WHERE e.order_sn = o.order_sn), '[]') AS history
@@ -196,13 +197,10 @@ async function attachMatches(orders) {
 // ---- stock cut from Shopee sales (ตัดสต็อกจากคำสั่ง Shopee) ----
 // A book of a sale is cut once it is issued with the note "Shopee <order>" (channel shopee, dated to the order);
 // a cut order put back on the shelf gets "Shopee <order> (ยกเลิก | ตีกลับ | ลูกค้าคืน)" (see RETURN_REASONS). No extra tables.
-// Orders before CUT_SINCE are never cut: they belong to the move from the old stock app, and the stock was
-// counted after them, so they are already off the shelf (they are only in the sales report).
-export const CUT_SINCE = '2026-12-14' // the day the shop's stock went into the system
+// Orders before CUT_SINCE are never cut (see lib/shopee-cut.js); a sale written down as history_only is not a cut.
 const SOLD = ['to_ship', 'confirmed']
 
 const SN = /^[0-9A-Z]{10,20}$/
-const sinceAt = () => new Date(CUT_SINCE + 'T00:00:00+07:00')
 
 // GET /api/shopee/stock-cut/:sn — which books the order took, for the stock cut on the Shopee orders page.
 // cuttable: a sale from CUT_SINCE on that is confirmed (or was cancelled after a cut and is not put back yet).
@@ -212,13 +210,13 @@ router.get('/stock-cut/:sn', async (req, res) => {
   const o = (await query(
     `SELECT o.order_sn, o.direction, o.status, o.ordered_at, o.items,
             (SELECT json_agg(json_build_object('book_id', m.book_id, 'card_id', m.card_id, 'quantity', m.quantity, 'unit_price', m.unit_price, 'at', m.occurred_at) ORDER BY m.id)
-               FROM "TD_stock_movements" m WHERE m.activity = 'issue' AND m.note = 'Shopee ' || o.order_sn) AS cut,
+               FROM "TD_stock_movements" m WHERE m.activity = 'issue' AND m.note = 'Shopee ' || o.order_sn AND NOT m.history_only) AS cut,
             (SELECT m.note FROM "TD_stock_movements" m WHERE m.activity = 'receive' AND m.note LIKE 'Shopee ' || o.order_sn || ' (%)' ORDER BY m.id LIMIT 1) AS return_note
        FROM "TD_shopee_orders" o WHERE o.order_sn = $1`, [sn])).rows[0]
   if (!o) throw new HttpError(404, 'order not found')
   o.returned = returnReason(o.return_note) // null, or why it was put back
   const reason = o.direction !== 'sale' ? 'purchase'
-    : !o.ordered_at || o.ordered_at < sinceAt() ? 'before_start'
+    : !o.ordered_at || o.ordered_at < cutStart() ? 'before_start'
       : SOLD.includes(o.status) || (o.status === 'cancelled' && o.cut && !o.returned) ? null : 'status'
   const out = { order_sn: o.order_sn, status: o.status, ordered_at: o.ordered_at, since: CUT_SINCE, cuttable: !reason, reason, cut: o.cut ?? [], returned: o.returned, items: [] }
   if (reason) return res.json(out)
@@ -266,9 +264,12 @@ router.post('/stock-cut/:sn', async (req, res) => {
     const order = (await c.query(`SELECT order_sn, direction, status, ordered_at FROM "TD_shopee_orders" WHERE order_sn = $1 FOR UPDATE`, [sn])).rows[0]
     if (!order || order.direction !== 'sale') throw new HttpError(404, 'order not found')
     if (!SOLD.includes(order.status)) throw new HttpError(409, 'order is not a confirmed sale')
-    if (!order.ordered_at || order.ordered_at < sinceAt()) throw new HttpError(409, 'order is before the stock cut start')
+    if (!order.ordered_at || order.ordered_at < cutStart()) throw new HttpError(409, 'order is before the stock cut start')
     if ((await c.query(`SELECT 1 FROM "TD_stock_movements" WHERE activity = 'receive' AND note LIKE $1 LIMIT 1`, [cutNote(sn) + ' (%)'])).rowCount) {
       throw new HttpError(409, 'order was put back on the shelf')
+    }
+    if ((await c.query(`SELECT 1 FROM "TD_stock_movements" WHERE history_only AND note = $1 LIMIT 1`, [cutNote(sn)])).rowCount) {
+      throw new HttpError(409, 'order is recorded as history')
     }
     // a book already issued for this order is not issued again (the rest of the order may still be cut)
     const done = await c.query(`SELECT 1 FROM "TD_stock_movements" WHERE activity = 'issue' AND note = $1 AND book_id = ANY($2::bigint[]) LIMIT 1`,
@@ -315,10 +316,11 @@ router.post('/stock-cut/:sn/return', async (req, res) => {
     if ((await c.query(`SELECT 1 FROM "TD_stock_movements" WHERE activity = 'receive' AND note LIKE $1 LIMIT 1`, [cutNote(sn) + ' (%)'])).rowCount) {
       throw new HttpError(409, 'already returned')
     }
+    // history_only issues never left the shelf count, so there is nothing to put back for them
     // books and cards issued for the order (a card is issued by hand on the card issue page with the same note)
     const cut = (await c.query(
       `SELECT book_id, card_id, from_location_id, quantity FROM "TD_stock_movements"
-        WHERE activity = 'issue' AND note = $1 AND (book_id IS NOT NULL OR card_id IS NOT NULL) ORDER BY id`, [cutNote(sn)])).rows
+        WHERE activity = 'issue' AND note = $1 AND NOT history_only AND (book_id IS NOT NULL OR card_id IS NOT NULL) ORDER BY id`, [cutNote(sn)])).rows
     if (!cut.length) throw new HttpError(409, 'order was not cut')
     const note = returnNote(sn, reason)
     for (const m of cut) {

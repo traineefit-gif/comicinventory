@@ -3,6 +3,11 @@ import { pickBooks, volumesOf } from './shopee-match.js'
 // Stock cut from Shopee sales (ตัดสต็อกจากคำสั่ง Shopee): what to issue for one order line.
 // Nothing here touches the database; the route decides and a person confirms before stock changes.
 
+// Orders before CUT_SINCE are never cut: they belong to the move from the old stock app. They can only be written
+// down as history (history_only movements, scripts/import-history.js), which leaves the stock as it is.
+export const CUT_SINCE = '2026-12-14' // the day the shop's stock went into the system
+export const cutStart = () => new Date(CUT_SINCE + 'T00:00:00+07:00')
+
 // The note every Shopee issue carries; the issue page writes the same one when opened from an order,
 // so an order cut by hand there counts as cut here too.
 export const cutNote = (orderSn) => `Shopee ${orderSn}`

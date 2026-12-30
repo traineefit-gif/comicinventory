@@ -116,13 +116,14 @@ function chosen(o) {
   return [...byBook.values()].map((l) => ({ book_id: l.book_id, quantity: l.quantity, unit_price: Math.round((l.total / l.quantity) * 100) / 100 }))
 }
 const copiesOf = (o) => chosen(o).reduce((s, l) => s + l.quantity, 0)
-// list badge: cut, to put back, or still to cut
+// list badge: cut, to put back, recorded as history only, or still to cut
 const sinceAt = computed(() => (orders.data.value?.cut_since ? new Date(orders.data.value.cut_since + 'T00:00:00+07:00') : null))
 function cutBadge(o) {
   if (o.direction !== 'sale') return null
   if (o.returned) return ['cut.badgeBack.' + o.returned, 'bg-secondary text-ink/70']
   if (o.status === 'cancelled') return o.cut_units && !o.returned ? ['cut.badgeReturn', 'bg-danger/10 text-danger'] : null
   if (o.cut_units) return ['cut.badgeDone', 'bg-success/10 text-success']
+  if (o.history_units) return ['cut.badgeHistory', 'bg-secondary text-ink/70']
   if (SOLD.includes(o.status) && sinceAt.value && o.ordered_at && new Date(o.ordered_at) >= sinceAt.value) return ['cut.badgeTodo', 'bg-secondary text-ink/70']
   return null
 }

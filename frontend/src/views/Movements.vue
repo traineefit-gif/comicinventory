@@ -27,7 +27,7 @@ const isOutgoing = (m) => m.activity === 'issue' || m.quantity < 0
 
 const days = ref(30)
 const page = ref(1)
-const f = reactive({ item_type: 'all', category: 'all', activity: 'all', issue_channel: 'all', from: '', to: '' })
+const f = reactive({ item_type: 'all', category: 'all', activity: 'all', issue_channel: 'all', history: 'all', from: '', to: '' })
 const dates = reactive({ from: '', to: '' }) // typed dates, applied with the search button
 const categories = ref([])
 const detail = ref(null)
@@ -58,7 +58,7 @@ function changeActivity() {
 function changePeriod() { f.from = f.to = dates.from = dates.to = ''; page.value = 1; stats.load(); moves.load() }
 function apply() { f.from = dates.from; f.to = dates.to; refilter() }
 function resetAll() {
-  Object.assign(f, { item_type: 'all', category: 'all', activity: 'all', issue_channel: 'all', from: '', to: '' })
+  Object.assign(f, { item_type: 'all', category: 'all', activity: 'all', issue_channel: 'all', history: 'all', from: '', to: '' })
   dates.from = dates.to = ''
   search.value = ''
   refilter()
@@ -100,6 +100,9 @@ const dateCls = 'h-10 rounded-xl border border-line bg-surface px-3 text-sm focu
       <option v-for="(label, value) in ISSUE_CHANNELS" :key="value" :value="value">{{ label }}</option>
       <option value="none">{{ t('is.channelNone') }}</option>
     </select>
+    <select v-model="f.history" :aria-label="t('mv.historyAll')" :class="sel" @change="refilter">
+      <option value="all">{{ t('mv.historyAll') }}</option><option value="hide">{{ t('mv.historyHide') }}</option><option value="only">{{ t('mv.historyOnly') }}</option>
+    </select>
     <div class="ml-auto flex flex-wrap items-center gap-2">
       <input v-model="dates.from" type="date" :aria-label="t('mv.dateFrom')" :title="t('mv.dateFrom')" :class="dateCls">
       <span class="text-ink/60">–</span>
@@ -131,7 +134,7 @@ const dateCls = 'h-10 rounded-xl border border-line bg-surface px-3 text-sm focu
               <td class="px-4 py-3 font-medium">{{ movementName(m) }}</td>
               <td class="px-4 py-3"><span v-if="m.quantity == null" class="text-ink/60">–</span><span v-else class="font-semibold" :class="!isOutgoing(m) ? 'text-success' : 'text-danger'">{{ !isOutgoing(m) ? '+' : '−' }}{{ Math.abs(m.quantity) }}</span></td>
               <td v-if="f.activity === 'issue'" class="whitespace-nowrap px-4 py-3 text-ink/80">{{ ISSUE_CHANNELS[m.issue_channel] ?? t('is.channelNone') }}</td>
-              <td class="px-4 py-3 text-ink/80">{{ m.note }}</td>
+              <td class="px-4 py-3 text-ink/80">{{ m.note }}<span v-if="m.history_only" class="ml-1.5 inline-block whitespace-nowrap rounded-full bg-secondary px-2 py-0.5 text-xs font-semibold text-ink/70">{{ t('mv.historyBadge') }}</span></td>
               <td class="whitespace-nowrap px-4 py-3"><span class="inline-flex items-center gap-2" :title="m.operator_name"><span aria-hidden="true" class="flex h-6 w-6 items-center justify-center rounded-full bg-secondary text-xs font-bold text-primary">{{ m.operator[0] ?? '?' }}</span>{{ m.operator }}</span></td>
               <td class="px-4 py-2"><button type="button" class="btn !min-h-9 whitespace-nowrap !px-3 !text-[13px]" @click="detail = m">{{ t('action.detail') }}<Icon name="chevronRight" :size="14" /></button></td>
             </tr>
@@ -152,7 +155,7 @@ const dateCls = 'h-10 rounded-xl border border-line bg-surface px-3 text-sm focu
         <DetailRow :label="t('mv.colDate')">{{ fmtDateTime(detail.at) }}</DetailRow>
         <DetailRow :label="t('mv.colType')"><span class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold text-white" :class="ACTIVITY[detail.activity].cls"><Icon :name="ACTIVITY[detail.activity].ic" :size="13" />{{ t(ACTIVITY[detail.activity].key) }}</span></DetailRow>
         <DetailRow :label="t('mv.colQty')"><span v-if="detail.quantity == null" class="text-ink/60">–</span><span v-else :class="!isOutgoing(detail) ? 'text-success' : 'text-danger'">{{ !isOutgoing(detail) ? '+' : '−' }}{{ Math.abs(detail.quantity) }}</span></DetailRow>
-        <DetailRow :label="t('mv.colNote')">{{ detail.note }}</DetailRow>
+        <DetailRow :label="t('mv.colNote')">{{ detail.note }}<span v-if="detail.history_only" class="block text-ink/60">{{ t('mv.historyNote') }}</span></DetailRow>
         <DetailRow v-if="detail.activity === 'issue'" :label="t('is.channel')">{{ ISSUE_CHANNELS[detail.issue_channel] ?? t('is.channelNone') }}</DetailRow>
         <DetailRow :label="t('mv.colBy')">{{ detail.operator }}<span v-if="detail.operator_name && detail.operator_name !== detail.operator" class="text-ink/60"> · {{ detail.operator_name }}</span></DetailRow>
       </dl>

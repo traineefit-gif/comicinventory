@@ -70,3 +70,15 @@ npm run db:import-sales --prefix backend -- --apply   # แทนที่ข้
 ```
 
 การเทียบกับเมล Shopee จับคู่ใหม่จาก `TD_shopee_orders` ทุกครั้งที่เปิดหน้า (แคช 1 นาที) จึงไม่ต้องนำเข้าใหม่เมื่อมีเมลเพิ่ม
+
+## ประวัติเบิกย้อนหลัง
+
+ยอดขาย Shopee ก่อนวันเริ่มตัดสต็อก (`CUT_SINCE` ใน `src/lib/shopee-cut.js`) บันทึกเป็นประวัติเบิกได้โดยไม่เปลี่ยนจำนวนสต็อก (`TD_stock_movements.history_only`, migration 018) ข้อมูลมาจาก `ตรวจจับคู่เบิกย้อนหลัง_Comic.xlsx` ที่โฟลเดอร์ราก ซึ่งไม่เข้า Git ต้องรัน `db:migrate` ก่อนขึ้นโค้ดที่อ่านคอลัมน์นี้
+
+```powershell
+npm run db:import-history --prefix backend               # ตรวจไฟล์อย่างเดียว
+npm run db:import-history --prefix backend -- --apply    # แทนที่รายการย้อนหลังเดิมทั้งหมดใน transaction เดียว
+npm run db:import-history --prefix backend -- --remove   # ลบรายการย้อนหลังทั้งหมด
+```
+
+ปุ่มตัดสต็อกและคืนสต็อกไม่นับรายการเหล่านี้ และคำสั่งซื้อที่บันทึกย้อนหลังแล้วตัดสต็อกซ้ำไม่ได้

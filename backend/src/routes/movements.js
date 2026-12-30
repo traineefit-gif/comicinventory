@@ -7,7 +7,7 @@ export const router = Router()
 
 // One row per movement with a display name and category resolved from whatever it points at
 const MOVES = `
-  SELECT m.id, m.occurred_at AS at, m.activity, m.quantity, m.issue_channel, coalesce(m.note, '') AS note, coalesce(m.operator, '') AS operator,
+  SELECT m.id, m.occurred_at AS at, m.activity, m.quantity, m.issue_channel, m.history_only, coalesce(m.note, '') AS note, coalesce(m.operator, '') AS operator,
     CASE WHEN m.card_id IS NOT NULL THEN 'cards'
          WHEN m.book_id IS NOT NULL THEN 'books'
          WHEN tl.zone = 'การ์ดเกม' THEN 'cards' ELSE 'books' END AS item_kind,
@@ -133,6 +133,11 @@ router.get('/', async (req, res) => {
   } else if (['receive', 'issue', 'set', 'shelve'].includes(activity)) {
     add('activity = ?', activity)
   }
+  // past sales written down afterwards: 'only' them, or 'hide' them
+  const { history } = req.query
+  if (history === 'only') where.push('history_only')
+  else if (history === 'hide') where.push('NOT history_only')
+  else if (history !== undefined && history !== 'all') throw new HttpError(400, 'invalid history')
   const term = String(req.query.search ?? '').trim()
   const nicks = await staffNicknames()
   if (term) {

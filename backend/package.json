@@ -16,6 +16,7 @@
     "staff-admin": "node --env-file-if-exists=.env devtools/staff-admin/server.js",
     "db:import-staff": "node --env-file-if-exists=.env scripts/import-staff.js",
     "db:import-sales": "node --env-file-if-exists=.env scripts/import-sales.js",
+    "db:import-history": "node --env-file-if-exists=.env scripts/import-history.js",
     "db:reset": "node --env-file-if-exists=.env scripts/db.js reset"
   },
   "dependencies": {
