@@ -53,10 +53,11 @@ const monthName = (m) => new Intl.DateTimeFormat(getLang(), { month: 'long' }).f
 const years = computed(() => summary.data.value?.years ?? [])
 
 const groups = computed(() => summary.data.value?.groups ?? [])
+const sumSold = (k) => groups.value.filter((g) => g.direction === 'sale' && g.status !== 'cancelled').reduce((s, g) => s + g[k], 0)
 const count = (fn) => groups.value.filter(fn).reduce((s, g) => s + g.n, 0)
 const stats = computed(() => ({
   emails: summary.data.value?.emails ?? 0,
-  sales: groups.value.filter((g) => g.direction === 'sale' && g.status !== 'cancelled').reduce((s, g) => s + g.total, 0),
+  sales: sumSold('baht'), shipping: sumSold('shipping'), paid: sumSold('total'),
   sold: count((g) => g.direction === 'sale' && g.status !== 'cancelled'),
   cancelled: count((g) => g.status === 'cancelled'),
   purchases: count((g) => g.direction === 'purchase'),
@@ -184,7 +185,8 @@ const sel = 'h-10 rounded-xl border border-line bg-surface px-3 pr-2 text-sm fon
 
   <div class="grid grid-cols-1 gap-4 min-[480px]:grid-cols-2 xl:grid-cols-4">
     <StatCard tone="warning" ic="mail" :label="t('sp.statEmails')" :value="stats.emails" :unit="t('sp.emailUnit')" :loading="statsLoading" />
-    <StatCard tone="success" ic="money" :label="t('sp.statSales')" :value="Math.round(stats.sales)" :unit="t('is.baht')" :sub="t('sp.statSalesSub', { n: num(stats.sold) })" :loading="statsLoading" />
+    <StatCard tone="success" ic="money" :label="t('sp.statSales')" :value="Math.round(stats.sales)" :unit="t('is.baht')" :sub="t('sp.statSalesSub', { n: num(stats.sold) })"
+      :detail="t('sp.statSalesDetail', { s: num(Math.round(stats.shipping)), d: num(Math.round(stats.sales + stats.shipping - stats.paid)), p: num(Math.round(stats.paid)) })" :loading="statsLoading" />
     <StatCard tone="danger" ic="x" :label="t('sp.st.cancelled')" :value="stats.cancelled" :unit="t('sp.orders')" :loading="statsLoading" />
     <StatCard tone="purple" ic="download" :label="t('sp.purchase')" :value="stats.purchases" :unit="t('sp.orders')" :loading="statsLoading" />
   </div>

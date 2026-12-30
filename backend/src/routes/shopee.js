@@ -107,9 +107,12 @@ function filters() {
 router.get('/summary', async (req, res) => {
   const f = filters()
   period(req.query, f.add)
+  // baht = item price × quantity, the same sales figure as /report; total = what the buyer paid, with shipping and after discounts
   const { rows } = await query(
-    `SELECT direction, status, count(*)::int AS n, coalesce(sum(total), 0)::float AS total, max(last_email_at) AS last_at
-       FROM "TD_shopee_orders" ${f.sql()} GROUP BY direction, status`, f.params)
+    `SELECT direction, status, count(*)::int AS n, coalesce(sum(baht), 0)::float AS baht, coalesce(sum(shipping), 0)::float AS shipping,
+            coalesce(sum(total), 0)::float AS total, max(last_email_at) AS last_at
+       FROM (SELECT o.*, (SELECT sum((it->>'price')::numeric * (it->>'quantity')::int) FROM jsonb_array_elements(o.items) it) AS baht
+               FROM "TD_shopee_orders" o ${f.sql()}) x GROUP BY direction, status`, f.params)
   const years = (await query(`SELECT DISTINCT extract(year FROM ${ORDER_TIME})::int AS y FROM "TD_shopee_orders" ORDER BY y DESC`)).rows.map((r) => r.y)
   // emails count by the day they arrived (Thai time), under the same year and month filter
   const e = filters()

@@ -11,7 +11,7 @@ const tones = {
   danger: { ic: 'x', bg: 'bg-danger', from: 'from-red-50' },
   purple: { ic: 'box', bg: 'bg-violet-500', from: 'from-violet-50' },
 }
-const props = defineProps({ tone: String, label: String, value: Number, change: Number, to: String, loading: Boolean, unit: String, ic: String, sub: String, compact: Boolean })
+const props = defineProps({ tone: String, label: String, value: Number, change: Number, to: String, loading: Boolean, unit: String, ic: String, sub: String, detail: String, compact: Boolean })
 const c = computed(() => tones[props.tone])
 // the figure counts up when it arrives; screen readers get the final number only
 const shown = useCountUp(() => props.loading ? null : props.value)
@@ -35,6 +35,7 @@ const shown = useCountUp(() => props.loading ? null : props.value)
           <span v-if="typeof change === 'number'" class="text-xs font-semibold" :class="change >= 0 ? 'text-success' : 'text-danger'">{{ change >= 0 ? '↑' : '↓' }} {{ Math.abs(change) }}%</span>
         </span>
         <span v-if="sub" class="mt-0.5 block truncate text-xs text-ink/60">{{ sub }}</span>
+        <span v-if="detail" class="mt-0.5 block text-xs text-ink/60">{{ detail }}</span>
       </template>
     </span>
     <Icon v-if="to && !compact" name="chevronRight" :size="18" class="nudge text-ink/40" />
